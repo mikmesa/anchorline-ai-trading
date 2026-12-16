@@ -1,0 +1,7 @@
+{% macro chart(id, series, key='equity', label='Portfolio value') %}
+<canvas id="{{id}}" height="90"></canvas>
+<script>(function(){const d={{ series|tojson }};if(!d.length||!window.Chart){document.getElementById('{{id}}').outerHTML='<div class="empty">No portfolio snapshots yet — the chart fills in as Alpaca is synchronised every 5 minutes.</div>';return;}
+new Chart(document.getElementById('{{id}}'),{type:'line',data:{labels:d.map(x=>new Date(x.t).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})),datasets:[{label:'{{label}}',data:d.map(x=>x.{{key}}),borderColor:'#1f5f8b',backgroundColor:'rgba(31,95,139,.08)',fill:true,pointRadius:0,tension:.2,borderWidth:2}]},options:{plugins:{legend:{display:false}},scales:{x:{ticks:{maxTicksLimit:8,font:{size:11}},grid:{display:false}},y:{ticks:{callback:v=>'$'+v.toLocaleString(),font:{size:11}}}}}});})();</script>
+{% endmacro %}
+{% macro sign(v) %}{% if v is none %}—{% elif v > 0 %}<span class="pos">{{ v|money }}</span>{% elif v < 0 %}<span class="neg">{{ v|money }}</span>{% else %}{{ v|money }}{% endif %}{% endmacro %}
+{% macro signp(v) %}{% if v is none %}—{% elif v > 0 %}<span class="pos">{{ v|pct }}</span>{% elif v < 0 %}<span class="neg">{{ v|pct }}</span>{% else %}{{ v|pct }}{% endif %}{% endmacro %}

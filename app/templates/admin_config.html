@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block title %}Configuration{% endblock %}
+{% block body %}
+<h1>Pilot configuration (v{{ver}})</h1>
+<div class="grid g2">
+<div class="card"><h2>Current settings</h2><table class="small">{% for k,v in cfg.items() %}<tr><td>{{ labels.get(k, k.replace('_',' ')) }}</td><td><code>{{ v if v not in ([], None) else '—' }}</code></td></tr>{% endfor %}</table>
+<p class="small mut">Changes are made only by authenticated email instructions from the authorised sender, validated against the immutable rules and applied atomically.</p></div>
+<div class="card"><h2>Immutable pilot rules</h2><table class="small">{% for k,v in immutable.items() %}<tr><td>{{k}}</td><td><b>{{v}}</b></td></tr>{% endfor %}</table></div>
+</div>
+<div class="card" style="margin-top:14px"><h2>Configuration history</h2><table class="small"><tr><th>Version</th><th>Time</th><th>Changed by</th><th>Keys</th><th>Reason</th></tr>{% for h in hist %}<tr><td>v{{h.version}}</td><td>{{h.created_at|both}}</td><td>{{h.changed_by}}</td><td>{{ h.changed_keys|join(', ') or 'initial' }}</td><td class="wrap">{{h.reason}}</td></tr>{% endfor %}</table></div>
+{% endblock %}

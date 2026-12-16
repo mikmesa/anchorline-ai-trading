@@ -1,0 +1,47 @@
+{% extends "base.html" %}{% import "_macros.html" as m %}{% block title %}Overview{% endblock %}
+{% block body %}
+<h1>Operations overview — Investment Head</h1>
+{% if missing %}<div class="alert"><b>Configuration incomplete.</b> Missing: {{ missing|join('; ') }}.</div>{% endif %}
+{% if recon %}<div class="alert err"><b>Reconciliation discrepancy — new entries blocked:</b> {{ recon }}</div>{% endif %}
+<div class="grid g4">
+ <div class="card kpi"><div class="l">Portfolio equity</div><div class="v">{{ p.equity|money if p.available else '—' }}</div><div class="s">Start {{ p.starting_capital|money }}</div></div>
+ <div class="card kpi"><div class="l">Total P&amp;L</div><div class="v">{{ m.sign(p.pnl) if p.available else '—' }}</div><div class="s">{{ m.signp(p.return_pct) if p.available else 'Alpaca not yet synchronised' }}</div></div>
+ <div class="card kpi"><div class="l">Realised / Unrealised</div><div class="v" style="font-size:17px">{{ m.sign(p.realized) }} / {{ m.sign(p.unrealized) }}</div><div class="s">From Alpaca fills / latest prices</div></div>
+ <div class="card kpi"><div class="l">Cash</div><div class="v">{{ p.cash|money if p.available else '—' }}</div><div class="s">{{ '%.1f'|format(p.cash_pct) }}% of equity (min {{ cfg.cash_reserve_pct }}%)</div></div>
+ <div class="card kpi"><div class="l">Invested · exposure</div><div class="v">{{ p.invested|money if p.available else '—' }}</div><div class="s">{{ '%.1f'|format(p.exposure_pct) }}% (max {{ cfg.max_exposure_pct }}%)</div></div>
+ <div class="card kpi"><div class="l">Completed round trips</div><div class="v">{{ c.completed }} / {{ c.target }}</div><div class="bar" style="margin-top:6px"><div style="width:{{ c.progress_pct }}%"></div></div><div class="s">{{ c.open }} open · {{ c.pending_orders }} pending orders · {{ c.rejected_proposals }} rejected proposals</div></div>
+ <div class="card kpi"><div class="l">Operating cost</div><div class="v">{{ costs.today|money }}</div><div class="s">today · cumulative {{ costs.cumulative|money }}{% if costs.has_unknown %} + untracked items{% endif %}</div></div>
+ <div class="card kpi"><div class="l">Analysis method</div><div class="v" style="font-size:15px">{{ 'Rules + LLM cross-check' if llm else 'Deterministic rules (no LLM)' }}</div><div class="s">Config v{{ cfg_version }} · {{ 'PAUSED' if cfg.trading_paused else ('entries ON' if cfg.new_entries_enabled else 'entries OFF') }}</div></div>
+</div>
+<div class="grid g2" style="margin-top:14px">
+ <div class="card"><h2>Portfolio value (Alpaca snapshots)</h2>{{ m.chart('eq', series) }}</div>
+ <div class="card"><h2>System status</h2>
+  <table>
+  <tr><td>Paper safety check</td><td>{% if safety.ok %}<span class="pill ok">passed</span>{% else %}<span class="pill error">failed / not run</span>{% endif %}</td></tr>
+  {% for k,l in [('news','Last news retrieval'),('market_data','Last market-data retrieval'),('alpaca_sync','Last Alpaca sync'),('trading_cycle','Last trading cycle'),('report','Last report sent'),('email_poll','Last inbox poll'),('scheduler_heartbeat','Scheduler heartbeat')] %}
+  <tr><td>{{ l }}</td><td class="small">{{ (ls[k]|isodt)|both if ls[k] else '<span class="mut">never</span>'|safe }}</td></tr>{% endfor %}
+  <tr><td>Activated</td><td class="small">{{ (activated|isodt)|both }}</td></tr>
+  </table>
+  <h3>Feed status (latest polls)</h3>
+  <div class="small">{% for p2 in polls %}<span class="pill {{ p2.status }}" title="{{ p2.error or '' }}">{{ p2.feed }} {{ p2.status }}{% if p2.status=='ok' %} +{{ p2.new_items }}{% endif %}</span> {% endfor %}{% if not polls %}<span class="mut">No polls yet</span>{% endif %}</div>
+ </div>
+</div>
+<div class="card" style="margin-top:14px"><h2>Current positions &amp; in-flight trades</h2>
+{% if open_trades %}<table><tr><th>Symbol</th><th>Status</th><th class="n">Qty</th><th class="n">Avg entry</th><th>Entered</th><th>Must exit by</th><th>Score</th><th>Why</th></tr>
+{% for t in open_trades %}<tr><td><a href="/admin/trade/{{t.id}}"><b>{{t.symbol}}</b></a>{% if t.is_external %} <span class="pill">external</span>{% endif %}</td><td><span class="pill {{t.status}}">{{t.status}}</span></td><td class="n">{{ t.entry_qty - t.exit_qty }}</td><td class="n">{{ t.entry_avg_price|money }}</td><td class="small">{{ t.entry_filled_at|both }}</td><td class="small">{{ t.exit_deadline|both }}</td><td class="n">{{ t.score_at_entry|num(1) }}</td><td class="small wrap">{{ t.reasoning[:160] }}…</td></tr>{% endfor %}</table>
+{% else %}<div class="empty">No open positions. The system only buys when a fresh, credible, material event clears every threshold and risk check.</div>{% endif %}
+{% if p.positions %}<h3>Alpaca positions (source of truth)</h3><table><tr><th>Symbol</th><th class="n">Qty</th><th class="n">Avg entry</th><th class="n">Price</th><th class="n">Market value</th><th class="n">Unrealised</th></tr>
+{% for x in p.positions %}<tr><td>{{x.symbol}}</td><td class="n">{{x.qty}}</td><td class="n">{{ x.avg_entry_price|float|money }}</td><td class="n">{{ x.current_price|float|money }}</td><td class="n">{{ x.market_value|float|money }}</td><td class="n">{{ m.sign(x.unrealized_pl|float) }}</td></tr>{% endfor %}</table>{% endif %}
+{% if open_orders %}<h3>Open orders</h3><table><tr><th>Client order id</th><th>Symbol</th><th>Side</th><th>Type</th><th class="n">Qty</th><th class="n">Limit</th><th>Status</th></tr>{% for o in open_orders %}<tr><td class="small"><code>{{o.client_order_id}}</code></td><td>{{o.symbol}}</td><td>{{o.side}}</td><td>{{o.order_type}}</td><td class="n">{{o.qty}}</td><td class="n">{{o.limit_price|money}}</td><td><span class="pill {{o.status}}">{{o.status}}</span></td></tr>{% endfor %}</table>{% endif %}
+</div>
+<div class="grid g2" style="margin-top:14px">
+<div class="card"><h2>Recently closed trades</h2>
+{% if recent_trades %}<table><tr><th>Symbol</th><th class="n">Entry</th><th class="n">Exit</th><th class="n">P&amp;L</th><th class="n">Return</th><th>Exit reason</th></tr>{% for t in recent_trades %}<tr><td><a href="/admin/trade/{{t.id}}">{{t.symbol}}</a></td><td class="n">{{t.entry_avg_price|money}}</td><td class="n">{{t.exit_avg_price|money}}</td><td class="n">{{ m.sign(t.realized_pnl) }}</td><td class="n">{{ m.signp(t.return_pct) }}</td><td class="small">{{t.exit_reason}}</td></tr>{% endfor %}</table>
+{% else %}<div class="empty">No completed round trips yet.</div>{% endif %}</div>
+<div class="card"><h2>Why opportunities were rejected (24h)</h2>
+{% if rejections %}<table>{% for k,v in rejections.items() %}<tr><td>{{k}}</td><td class="n">{{v}}</td></tr>{% endfor %}</table><p class="small"><a href="/admin/events?status=rejected">See every rejected event and its exact reason →</a></p>
+{% else %}<div class="empty">No events evaluated in the last 24 hours.</div>{% endif %}
+<h3>Upcoming scheduled jobs</h3><table class="small">{% for j in next_runs|sort(attribute='job') %}<tr><td>{{j.job}}</td><td>{{ j.next_run|both }}</td></tr>{% endfor %}{% if not next_runs %}<tr><td class="mut">Scheduler not running in this process</td></tr>{% endif %}</table>
+</div></div>
+<div class="card" style="margin-top:14px"><h2>Recent health events</h2>{% if health %}<table class="small">{% for h in health %}<tr><td style="white-space:nowrap">{{h.created_at|both}}</td><td><span class="pill {{h.status}}">{{h.status}}</span></td><td>{{h.component}}</td><td class="wrap">{{h.message[:300]}}</td></tr>{% endfor %}</table>{% else %}<div class="empty">No health events.</div>{% endif %}</div>
+{% endblock %}

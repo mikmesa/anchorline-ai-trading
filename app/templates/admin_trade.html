@@ -1,0 +1,36 @@
+{% extends "base.html" %}{% import "_macros.html" as m %}{% block title %}Trade {{t.symbol}}{% endblock %}
+{% block body %}
+<p class="small"><a href="/admin/trades">← All trades</a></p>
+<h1>{{ t.symbol }} — trade {{ t.id }} <span class="pill {{t.status}}">{{t.status}}</span></h1>
+<div class="card" style="border-left:4px solid var(--acc)"><h2>Why did the system buy{% if t.exit_reason %} and sell{% endif %} {{t.symbol}}?</h2>
+<p class="wrap">{{ t.reasoning }}</p>
+{% if ev %}<p><b>Original evidence:</b> <a href="{{ ev.url }}" target="_blank" rel="noopener noreferrer">{{ ev.headline }}</a><br><span class="small mut">{{ ev.publisher }} · published {{ ev.published_at|both }} · first seen by the system {{ ev.first_seen_at|both }}</span></p>{% endif %}
+{% if t.exit_reason %}<p><b>Exit:</b> {{ {'stop_loss':'Stop-loss triggered','take_profit':'Take-profit reached','max_holding_period':'Maximum holding period reached (forced exit)','pilot_end':'Pilot-end liquidation','adverse_news':'Credible adverse news on the holding','entry_not_filled':'Entry order not filled — no position'}.get(t.exit_reason, t.exit_reason) }}.</p>{% endif %}
+</div>
+<div class="grid g2" style="margin-top:14px">
+<div class="card"><h2>Execution (Alpaca-confirmed)</h2><table>
+<tr><td>Entry</td><td class="n">{{t.entry_qty}} sh @ {{t.entry_avg_price|money}}</td><td class="small">{{t.entry_filled_at|both}}</td></tr>
+<tr><td>Exit</td><td class="n">{{t.exit_qty}} sh @ {{t.exit_avg_price|money}}</td><td class="small">{{t.exit_filled_at|both}}</td></tr>
+<tr><td>Realised P&amp;L</td><td class="n">{{ m.sign(t.realized_pnl) }} ({{ m.signp(t.return_pct) }})</td><td class="small">excess vs SPY {{ m.signp(t.excess_return_pct) }}</td></tr>
+<tr><td>Entry session</td><td colspan="2">{{ t.entry_session or '—' }} · latest exit session {{ t.latest_exit_session or '—' }}</td></tr>
+<tr><td>Forced exit deadline</td><td colspan="2">{{ t.exit_deadline|both }}</td></tr>
+<tr><td>Exit policy</td><td colspan="2" class="small">{% for k,v in t.exit_policy.items() %}{{k}}={{v}} {% endfor %}</td></tr>
+<tr><td>Interpretation outcome</td><td colspan="2">{{ t.interpretation_correct or 'pending' }}</td></tr>
+</table>
+<h3>Orders</h3><table class="small"><tr><th>Client id</th><th>Purpose</th><th>Type</th><th class="n">Qty</th><th class="n">Limit</th><th>Status</th><th class="n">Filled</th><th class="n">Avg</th></tr>{% for o in orders %}<tr><td><code>{{o.client_order_id}}</code></td><td>{{o.purpose}}</td><td>{{o.order_type}}</td><td class="n">{{o.qty}}</td><td class="n">{{o.limit_price|money}}</td><td><span class="pill {{o.status}}">{{o.status}}</span>{% if o.error %}<div class="neg">{{o.error[:160]}}</div>{% endif %}</td><td class="n">{{o.filled_qty}}</td><td class="n">{{o.filled_avg_price|money}}</td></tr>{% endfor %}</table>
+<h3>Fills</h3>{% if fills %}<table class="small">{% for f in fills %}<tr><td>{{f.side}}</td><td class="n">{{f.qty}}</td><td class="n">{{f.price|money}}</td><td>{{f.transaction_time|both}}</td></tr>{% endfor %}</table>{% else %}<div class="small mut">No fill activities recorded.</div>{% endif %}
+</div>
+<div class="card"><h2>Event analysis</h2>{% if ev %}<table class="small">
+<tr><td>Category</td><td>{{ev.category}}</td></tr><tr><td>Sentiment</td><td><span class="pill {{ev.sentiment}}">{{ev.sentiment}}</span></td></tr>
+<tr><td>Confidence</td><td>{{ev.confidence|num}}</td></tr><tr><td>Source credibility at decision</td><td>{{ t.source_credibility_at_entry|num(1) }}</td></tr>
+<tr><td>Impact</td><td>{{ev.impact}}</td></tr><tr><td>Priced in?</td><td>{{ev.priced_in}}</td></tr><tr><td>Method</td><td>{{ev.analysis_method}}</td></tr>
+<tr><td>Company</td><td>{{ev.company_name or '—'}} ({{ev.exchange or '—'}})</td></tr></table>
+<h3>Supporting evidence</h3><ul class="small">{% for e in ev.evidence %}<li>{{e}}</li>{% endfor %}</ul>
+<h3>Counterarguments</h3><ul class="small">{% for e in ev.counterarguments %}<li>{{e}}</li>{% else %}<li class="mut">None identified</li>{% endfor %}</ul>
+<h3>Score breakdown</h3><table class="small">{% for k,v in ev.score_breakdown.items() if v is mapping %}<tr><td>{{k.replace('_',' ')}}</td><td class="n">{{v.value}}</td><td class="n">× {{ (v.weight*100)|int }}%</td><td class="n">= {{v.contribution}}</td></tr>{% endfor %}<tr><td><b>Total</b></td><td></td><td></td><td class="n"><b>{{ev.score}}</b></td></tr></table>
+{% else %}<div class="empty">External position — not opened by the system.</div>{% endif %}
+{% if prop %}<h3>Independent risk checks</h3><table class="small">{% for c in prop.risk_checks %}<tr><td>{% if c.ok %}<span class="pill ok">pass</span>{% else %}<span class="pill error">fail</span>{% endif %}</td><td>{{c.check}}</td><td class="wrap">{{c.detail}}</td></tr>{% endfor %}</table>{% endif %}
+{% if cred %}<h3>Source-learning updates from this trade</h3><ul class="small">{% for c in cred %}<li>{{c.source_id}}: {{c.previous|num(1)}} → {{c.new|num(1)}} — {{c.reason}}</li>{% endfor %}</ul>{% endif %}
+</div></div>
+{% if related %}<div class="card" style="margin-top:14px"><h2>Other news on {{t.symbol}}</h2><table class="small">{% for r in related %}<tr><td>{{r.published_at|both}}</td><td><a href="{{r.url}}" target="_blank" rel="noopener noreferrer">{{r.headline[:140]}}</a></td><td>{{r.publisher}}</td><td><span class="pill {{r.sentiment}}">{{r.sentiment}}</span></td></tr>{% endfor %}</table></div>{% endif %}
+{% endblock %}

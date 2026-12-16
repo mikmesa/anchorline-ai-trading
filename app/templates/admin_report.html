@@ -1,0 +1,3 @@
+{% extends "base.html" %}{% block title %}Report{% endblock %}
+{% block body %}<p class="small"><a href="/admin/email">← Email</a></p><h1>{{ r.subject }}</h1><p class="small mut">Status {{r.status}} · {{r.provider_response}} · to {{r.recipient}}</p>
+<div class="card"><pre style="white-space:pre-wrap;font-size:12.5px">{{ r.body_text }}</pre></div>{% endblock %}

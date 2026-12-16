@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% import "_macros.html" as m %}{% block title %}Family view{% endblock %}
+{% block body %}
+<h1>{{ label }} — your share of the practice portfolio</h1>
+<p class="note">Your share: <b>{{ '%.4f'|format(share_pct) }}%</b> of the pooled $100,000 paper portfolio. {{ method }} The 14 shares sum to 100%. This is a <b>paper-trading</b> pilot: no real money is invested.</p>
+<div class="grid g4">
+<div class="card kpi"><div class="l">Your portfolio value</div><div class="v">{{ fam.value|money if fam.available else '—' }}</div><div class="s">Started at {{ fam.start|money }}</div></div>
+<div class="card kpi"><div class="l">Gain / loss</div><div class="v">{{ m.sign(fam.pnl) if fam.available else '—' }}</div><div class="s">{{ m.signp(fam.return_pct) if fam.available else '' }}</div></div>
+<div class="card kpi"><div class="l">Cash</div><div class="v">{{ fam.cash|money if fam.available else '—' }}</div><div class="s">{{ '%.1f'|format(fam.cash_pct) }}% held in cash</div></div>
+<div class="card kpi"><div class="l">Invested</div><div class="v">{{ fam.invested|money if fam.available else '—' }}</div><div class="s">{{ '%.1f'|format(fam.exposure_pct) }}% invested in shares</div></div>
+</div>
+<div class="grid g2" style="margin-top:14px">
+<div class="card"><h2>Your value over time</h2>{{ m.chart('fam', series, 'equity', 'Your share') }}</div>
+<div class="card"><h2>Your current holdings</h2>{% if holdings %}<table><tr><th>Company</th><th class="n">Your value</th><th class="n">Portfolio weight</th><th class="n">Unrealised gain/loss</th></tr>{% for h in holdings %}<tr><td><b>{{h.symbol}}</b></td><td class="n">{{h.value|money}}</td><td class="n">{{ '%.1f'|format(h.weight) }}%</td><td class="n">{{ m.sign(h.unrealized) }}</td></tr>{% endfor %}</table>{% else %}<div class="empty">No shares held right now — the portfolio is fully in cash.</div>{% endif %}
+<h3>Realised vs unrealised</h3><p class="small">Realised (closed trades): {{ m.sign(fam.realized) }} · Unrealised (still held): {{ m.sign(fam.unrealized) }} · Completed trades so far: {{ c.completed }}</p></div>
+</div>
+{% endblock %}

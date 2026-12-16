@@ -1,0 +1,63 @@
+# Render Blueprint: one always-on web service (paid "starter" plan — free instances sleep and must not run a trading scheduler)
+services:
+  - type: web
+    name: anchorline-trading
+    runtime: docker
+    plan: starter
+    region: oregon
+    numInstances: 1
+    healthCheckPath: /health
+    autoDeploy: true
+    disk:
+      name: anchorline-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: APCA_API_BASE_URL
+        value: https://paper-api.alpaca.markets
+      - key: DATABASE_URL
+        value: sqlite:////var/data/anchorline.db
+      - key: EMAIL_RECIPIENT
+        value: squad_1@pg27.mesaschool.co
+      - key: AUTHORISED_COMMAND_SENDER
+        value: squad_1@pg27.mesaschool.co
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: APCA_API_KEY_ID
+        sync: false
+      - key: APCA_API_SECRET_KEY
+        sync: false
+      - key: ADMIN_USERNAME
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: FAMILY_USERNAME
+        sync: false
+      - key: FAMILY_PASSWORD
+        sync: false
+      - key: OWNER_USERNAME
+        sync: false
+      - key: OWNER_PASSWORD
+        sync: false
+      - key: EMAIL_SENDER
+        sync: false
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: IMAP_HOST
+        value: imap.gmail.com
+      - key: IMAP_PORT
+        value: "993"
+      - key: IMAP_USERNAME
+        sync: false
+      - key: IMAP_PASSWORD
+        sync: false
+      - key: SEC_USER_AGENT
+        sync: false
+      - key: PUBLIC_URL
+        sync: false

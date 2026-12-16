@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% block title %}Orders{% endblock %}
+{% block body %}
+<h1>Orders and fills</h1>
+<p class="note">Every order carries a unique deterministic <code>client_order_id</code> recorded before submission; after a timeout the system queries Alpaca for that id instead of resubmitting. Fills are recorded only when Alpaca reports them.</p>
+<div class="card"><h2>Orders</h2>{% if orders %}<table class="small"><tr><th>Created</th><th>Client order id</th><th>Symbol</th><th>Purpose</th><th>Side</th><th>Type</th><th class="n">Qty</th><th class="n">Limit</th><th>Status</th><th class="n">Filled</th><th class="n">Avg price</th><th>Trade</th></tr>
+{% for o in orders %}<tr><td>{{o.created_at|both}}</td><td><code>{{o.client_order_id}}</code></td><td>{{o.symbol}}</td><td>{{o.purpose}}</td><td>{{o.side}}</td><td>{{o.order_type}}</td><td class="n">{{o.qty}}</td><td class="n">{{o.limit_price|money}}</td><td><span class="pill {{o.status}}">{{o.status}}</span>{% if o.error %}<div class="neg wrap">{{o.error[:200]}}</div>{% endif %}</td><td class="n">{{o.filled_qty}}</td><td class="n">{{o.filled_avg_price|money}}</td><td><a href="/admin/trade/{{o.trade_id}}">view</a></td></tr>{% endfor %}</table>
+{% else %}<div class="empty">No orders have been submitted.</div>{% endif %}</div>
+<div class="card" style="margin-top:14px"><h2>Fill activities (Alpaca)</h2>{% if fills %}<table class="small"><tr><th>Time</th><th>Symbol</th><th>Side</th><th class="n">Qty</th><th class="n">Price</th><th>Alpaca order</th></tr>{% for f in fills %}<tr><td>{{f.transaction_time|both}}</td><td>{{f.symbol}}</td><td>{{f.side}}</td><td class="n">{{f.qty}}</td><td class="n">{{f.price|money}}</td><td><code>{{f.alpaca_order_id[:12]}}…</code></td></tr>{% endfor %}</table>{% else %}<div class="empty">No fills yet.</div>{% endif %}</div>
+{% endblock %}

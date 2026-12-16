@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block title %}Decisions{% endblock %}
+{% block body %}
+<h1>Trade decisions and independent risk checks</h1>
+<div class="card" style="margin-bottom:14px"><h2>Scoring methodology</h2><p class="small">{{ methodology }}</p>
+<p class="small">Weights: {% for k,v in weights.items() %}<span class="pill">{{k.replace('_',' ')}} {{ (v*100)|int }}%</span> {% endfor %}</p>
+<p class="small mut">The risk engine is deterministic code that runs after scoring. No model output can override it. Every rejection is stored with its exact reason.</p></div>
+<div class="card">{% if props %}<table><tr><th>Time</th><th>Symbol</th><th>Event</th><th class="n">Score</th><th>Decision</th><th class="n">Qty</th><th class="n">Limit</th><th>Reasons</th></tr>
+{% for p in props %}{% set ev = events.get(p.event_id) %}<tr><td class="small">{{p.created_at|both}}</td><td><b>{{p.symbol}}</b></td><td class="small wrap" style="max-width:300px">{% if ev %}<a href="{{ev.url}}" target="_blank" rel="noopener noreferrer">{{ev.headline[:110]}}</a>{% endif %}</td>
+<td class="n">{{p.score|num(1)}}</td><td><span class="pill {{p.decision}}">{{p.decision}}</span>{% if p.trade_id %}<div><a href="/admin/trade/{{p.trade_id}}" class="small">trade →</a></div>{% endif %}</td><td class="n">{{p.qty}}</td><td class="n">{{p.limit_price|money}}</td>
+<td class="small wrap" style="max-width:380px">{% for r in p.rejection_reasons %}<div class="neg">• {{r}}</div>{% else %}<span class="pos">All checks passed</span>{% endfor %}</td></tr>{% endfor %}</table>
+{% else %}<div class="empty">No events have reached the trade-proposal stage yet. Proposals are created only during US market hours for fresh, credible, bullish, company-specific events.</div>{% endif %}</div>
+{% endblock %}

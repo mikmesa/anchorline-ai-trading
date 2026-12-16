@@ -1,0 +1,30 @@
+{% extends "base.html" %}{% import "_macros.html" as m %}{% block title %}Owner summary{% endblock %}
+{% block body %}
+<h1>Summary for Mr Anand</h1>
+<div class="card" style="font-size:15px;border-left:4px solid var(--acc)">
+{% if p.available %}
+<p>The practice portfolio started with <b>{{ p.starting_capital|money }}</b> and is now worth <b>{{ p.equity|money }}</b> —
+{% if p.pnl > 0 %}a gain of <b class="pos">{{ p.pnl|money }}</b> ({{ p.return_pct|pct }}){% elif p.pnl < 0 %}a loss of <b class="neg">{{ (-p.pnl)|money }}</b> ({{ p.return_pct|pct }}){% else %}unchanged{% endif %}.
+<b>{{ '%.0f'|format(p.cash_pct) }}%</b> is in cash and <b>{{ '%.0f'|format(p.exposure_pct) }}%</b> is invested in {{ p.positions|length }} compan{{ 'y' if p.positions|length == 1 else 'ies' }}.
+The system has completed <b>{{ c.completed }}</b> of the {{ c.target }} round-trip trades the committee wants to see{% if c.open %}, with {{ c.open }} position(s) still open{% endif %}.</p>
+{% else %}<p>The Alpaca paper account has not been connected yet, so no portfolio figures are shown. Nothing is estimated or simulated.</p>{% endif %}
+<p class="small mut">Why not simply buy what is hottest? The committee requires every trade to be backed by a specific, credible news event, sized within strict risk limits and closed within three trading days. On days without qualifying news the correct decision is to hold cash.</p>
+</div>
+<div class="grid g4" style="margin-top:14px">
+<div class="card kpi"><div class="l">Starting capital</div><div class="v">{{ p.starting_capital|money }}</div></div>
+<div class="card kpi"><div class="l">Current value</div><div class="v">{{ p.equity|money if p.available else '—' }}</div></div>
+<div class="card kpi"><div class="l">Total gain / loss</div><div class="v">{{ m.sign(p.pnl) if p.available else '—' }}</div><div class="s">{{ m.signp(p.return_pct) if p.available else '' }}</div></div>
+<div class="card kpi"><div class="l">Completed trades</div><div class="v">{{ c.completed }} / {{ c.target }}</div></div>
+<div class="card kpi"><div class="l">Cash remaining</div><div class="v">{{ p.cash|money if p.available else '—' }}</div></div>
+<div class="card kpi"><div class="l">Invested</div><div class="v">{{ '%.0f'|format(p.exposure_pct) }}%</div><div class="s">Limit 60%</div></div>
+<div class="card kpi"><div class="l">System status</div><div class="v" style="font-size:16px">{% if safety.ok %}<span class="pill ok">Running · paper account verified</span>{% else %}<span class="pill error">Trading disabled</span>{% endif %}</div><div class="s">Last check {{ (ls.trading_cycle|isodt)|ist if ls.trading_cycle else 'never' }}</div></div>
+</div>
+<div class="grid g2" style="margin-top:14px">
+<div class="card"><h2>Portfolio value</h2>{{ m.chart('own', series) }}</div>
+<div class="card"><h2>Current holdings</h2>{% if p.positions %}<table><tr><th>Company</th><th class="n">Value</th><th class="n">Gain/loss</th></tr>{% for x in p.positions %}<tr><td><b>{{x.symbol}}</b></td><td class="n">{{x.market_value|float|money}}</td><td class="n">{{ m.sign(x.unrealized_pl|float) }}</td></tr>{% endfor %}</table>{% else %}<div class="empty">All cash — no positions held.</div>{% endif %}</div>
+</div>
+<div class="card" style="margin-top:14px"><h2>Major decisions</h2>
+{% if decisions %}<ul>{% for t in decisions %}{% set ev = events.get(t.event_id) %}<li style="margin-bottom:8px"><b>{{ 'Bought' }} {{t.symbol}}</b> on {{t.entry_filled_at|ist}}{% if ev %} after <a href="{{ev.url}}" target="_blank" rel="noopener noreferrer">{{ ev.headline[:120] }}</a> ({{ev.publisher}}){% endif %}.
+{% if t.status == 'closed' %} Sold {{t.exit_filled_at|ist}} — {{ m.sign(t.realized_pnl) }} ({{ m.signp(t.return_pct) }}).{% else %} Still held; must be sold by {{t.exit_deadline|ist}}.{% endif %}</li>{% endfor %}</ul>
+{% else %}<div class="empty">No trades yet.{% if rejections %} In the last 24 hours the system reviewed news and declined to trade: {% for k,v in rejections.items() %}{{k}} ({{v}}){{ ', ' if not loop.last }}{% endfor %}.{% endif %}</div>{% endif %}</div>
+{% endblock %}

@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block title %}Costs{% endblock %}
+{% block body %}
+<h1>Operating cost ledger</h1>
+<div class="grid g4">
+<div class="card kpi"><div class="l">Today (IST)</div><div class="v">{{ costs.today|money }}</div></div>
+<div class="card kpi"><div class="l">Cumulative</div><div class="v">{{ costs.cumulative|money }}</div></div>
+<div class="card kpi"><div class="l">Per completed trade</div><div class="v">{{ costs.per_completed_trade|money if costs.per_completed_trade else '—' }}</div><div class="s">{{ c.completed }} completed</div></div>
+<div class="card kpi"><div class="l">Untracked items</div><div class="v" style="font-size:16px">{{ 'Yes — see below' if costs.has_unknown else 'None' }}</div></div>
+</div>
+<p class="note" style="margin-top:14px">Basis key: <b>actual_metered</b> = measured usage; <b>estimated</b> = measured usage × configured price, or expected $0 on a free plan; <b>fixed_allocated</b> = monthly plan cost ÷ 30; <b>unknown</b> = not tracked (shown, never counted as zero). Paper trading has no brokerage commissions; no fees or market impact are assumed.</p>
+<div class="card"><h2>By day</h2><table class="small">{% for d,v in costs.by_day.items() %}<tr><td>{{d}}</td><td class="n">{{v|money}}</td></tr>{% endfor %}</table>
+<h3>Line items</h3><table class="small"><tr><th>Date (IST)</th><th>Item</th><th>Category</th><th>Basis</th><th class="n">Quantity</th><th class="n">Amount</th><th>Note</th></tr>{% for r in costs.rows|reverse %}<tr><td>{{r.cost_date}}</td><td>{{r.item}}</td><td>{{r.category}}</td><td><span class="pill">{{r.basis}}</span></td><td class="n">{{r.quantity|num}} {{r.unit}}</td><td class="n">{{ r.amount_usd|money if r.amount_usd is not none else 'unknown' }}</td><td class="wrap">{{r.note}}</td></tr>{% endfor %}</table></div>
+{% endblock %}

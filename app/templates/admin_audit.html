@@ -1,0 +1,3 @@
+{% extends "base.html" %}{% block title %}Audit{% endblock %}
+{% block body %}<h1>Audit log</h1><p class="note">Append-only record of safety checks, decisions, orders, configuration changes, email handling and logins. Records are never deleted by the application.</p>
+<div class="card"><table class="small"><tr><th>Time</th><th>Actor</th><th>Action</th><th>Status</th><th>Entity</th><th>Detail</th></tr>{% for r in rows %}<tr><td style="white-space:nowrap">{{r.created_at|both}}</td><td>{{r.actor}}</td><td>{{r.action}}</td><td><span class="pill {{r.status}}">{{r.status}}</span></td><td>{{r.entity_type or ''}} {{ (r.entity_id or '')[:16] }}</td><td class="wrap"><code>{{ r.detail|tojson|truncate(400) }}</code></td></tr>{% endfor %}</table></div>{% endblock %}

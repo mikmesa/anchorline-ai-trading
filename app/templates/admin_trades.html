@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% import "_macros.html" as m %}{% block title %}Trades{% endblock %}
+{% block body %}
+<h1>Trade history</h1>
+<p class="note">A <b>completed trade</b> is a full round trip: an Alpaca-confirmed entry fill followed by a complete Alpaca-confirmed exit, linked to one record. Unfilled, cancelled or rejected orders and external positions are not counted. Completed: <b>{{ c.completed }} / {{ c.target }}</b>.</p>
+<div class="card">{% if trades %}<table><tr><th>Trade</th><th>Status</th><th>News event</th><th class="n">Qty</th><th class="n">Entry</th><th>Entry time</th><th class="n">Exit</th><th>Exit time</th><th class="n">P&amp;L</th><th class="n">Return</th><th>Exit reason</th></tr>
+{% for t in trades %}{% set ev = events.get(t.event_id) %}<tr><td><a href="/admin/trade/{{t.id}}"><b>{{t.symbol}}</b></a><div class="small mut">{{t.id}}</div></td><td><span class="pill {{t.status}}">{{t.status}}</span></td>
+<td class="small wrap" style="max-width:320px">{% if ev %}<a href="{{ev.url}}" target="_blank" rel="noopener noreferrer">{{ ev.headline[:110] }}</a><div class="mut">{{ev.publisher}} · {{ev.category}}</div>{% else %}<span class="mut">— (external position)</span>{% endif %}</td>
+<td class="n">{{t.entry_qty}}</td><td class="n">{{t.entry_avg_price|money}}</td><td class="small">{{t.entry_filled_at|both}}</td><td class="n">{{t.exit_avg_price|money}}</td><td class="small">{{t.exit_filled_at|both}}</td><td class="n">{{ m.sign(t.realized_pnl) }}</td><td class="n">{{ m.signp(t.return_pct) }}</td><td class="small">{{t.exit_reason or ''}}</td></tr>{% endfor %}</table>
+{% else %}<div class="empty">No trades yet. Every trade will appear here with its originating news event, Alpaca fills and exit.</div>{% endif %}</div>
+{% endblock %}

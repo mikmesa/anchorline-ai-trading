@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block title %}Sign in{% endblock %}
+{% block body %}
+<div style="max-width:380px;margin:50px auto" class="card">
+<h1>Sign in</h1>
+<p class="mut small">Separate credentials for the Investment Head (admin), the family view and the owner summary.</p>
+{% if error %}<div class="alert err">{{ error }}</div>{% endif %}
+{% if not configured %}<div class="alert">No dashboard users are configured on this server yet (ADMIN/FAMILY/OWNER credentials missing).</div>{% endif %}
+<form method="post" action="/login">
+<label class="small mut">Username</label><br><input name="username" autocomplete="username" required style="width:100%;padding:8px;margin:4px 0 12px;border:1px solid var(--line);border-radius:4px">
+<label class="small mut">Password</label><br><input name="password" type="password" autocomplete="current-password" required style="width:100%;padding:8px;margin:4px 0 16px;border:1px solid var(--line);border-radius:4px">
+<button style="width:100%;padding:9px;background:var(--nav);color:#fff;border:0;border-radius:4px;font-weight:600;cursor:pointer">Sign in</button>
+</form></div>
+{% endblock %}

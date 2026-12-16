@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}Anchorline Capital{% endblock %} · Paper Trading</title>
+<style>
+:root{--ink:#17202b;--mut:#5d6b7a;--line:#e3e7ec;--bg:#f6f7f9;--card:#fff;--nav:#0f2236;--acc:#1f5f8b;--pos:#1d7a46;--neg:#b3261e;--warn:#a15c00}
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+.paper{background:#7a1f1f;color:#fff;text-align:center;font-weight:700;letter-spacing:.12em;font-size:12px;padding:5px 8px;position:sticky;top:0;z-index:10}
+header{background:var(--nav);color:#fff;padding:12px 24px;display:flex;align-items:center;gap:24px;flex-wrap:wrap}
+header .brand{font-weight:700;letter-spacing:.02em;font-size:16px}header .brand small{font-weight:400;opacity:.7;margin-left:8px}
+header nav{display:flex;gap:4px;flex-wrap:wrap}header nav a{color:#cfdbe8;padding:6px 10px;border-radius:4px;font-size:13px}
+header nav a.on,header nav a:hover{background:#1d3a56;color:#fff;text-decoration:none}
+header .who{margin-left:auto;font-size:12px;opacity:.85}header .who a{color:#cfdbe8}
+main{max-width:1320px;margin:0 auto;padding:20px 24px 60px}
+h1{font-size:20px;margin:4px 0 14px}h2{font-size:15px;margin:0 0 10px;color:#22303f}h3{font-size:13px;margin:12px 0 6px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
+.grid{display:grid;gap:14px}.g4{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}.g2{grid-template-columns:repeat(auto-fit,minmax(420px,1fr))}.g3{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;overflow:auto}
+.kpi .l{font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}.kpi .v{font-size:22px;font-weight:650;margin-top:2px;font-variant-numeric:tabular-nums}.kpi .s{font-size:12px;color:var(--mut)}
+.pos{color:var(--pos)}.neg{color:var(--neg)}.mut{color:var(--mut)}.warn{color:var(--warn)}
+table{width:100%;border-collapse:collapse;font-size:13px}th{text-align:left;font-weight:600;color:var(--mut);font-size:12px;border-bottom:1px solid var(--line);padding:6px 8px;white-space:nowrap}
+td{border-bottom:1px solid #f0f2f5;padding:6px 8px;vertical-align:top}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11.5px;font-weight:600;background:#eef1f4;color:#3c4a59;white-space:nowrap}
+.pill.ok,.pill.sent,.pill.applied,.pill.closed,.pill.filled,.pill.approved,.pill.bullish,.pill.traded{background:#e3f3e9;color:#17693c}
+.pill.error,.pill.failed,.pill.rejected,.pill.malicious,.pill.bearish,.pill.unauthorised,.pill.canceled{background:#fbe6e4;color:#9b2219}
+.pill.degraded,.pill.ambiguous,.pill.pending_entry,.pill.exit_pending,.pill.not_configured,.pill.partially_filled,.pill.bearish_signal{background:#fdf0dc;color:#8a5200}
+.pill.open,.pill.analysed,.pill.new,.pill.accepted,.pill.info{background:#e4eef8;color:#1f5f8b}
+.bar{height:10px;background:#e9edf1;border-radius:5px;overflow:hidden}.bar>div{height:100%;background:var(--acc)}
+.note{background:#f3f6f9;border-left:3px solid var(--acc);padding:8px 12px;border-radius:4px;font-size:13px;color:#33414f}
+.alert{background:#fdf0dc;border-left:3px solid var(--warn);padding:8px 12px;border-radius:4px;font-size:13px;margin-bottom:14px}
+.alert.err{background:#fbe6e4;border-color:var(--neg)}
+.small{font-size:12px}.wrap{word-break:break-word}.empty{color:var(--mut);padding:18px;text-align:center;font-style:italic}
+code{background:#f0f2f5;padding:1px 5px;border-radius:3px;font-size:12px}
+@media(max-width:700px){main{padding:14px}.g2{grid-template-columns:1fr}header{padding:10px 14px}.kpi .v{font-size:19px}}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head><body>
+<div class="paper">PAPER TRADING ONLY · ALPACA PAPER ACCOUNT · NO REAL MONEY</div>
+<header>
+ <div class="brand">Anchorline Capital<small>AI Event-Driven Trading Pilot</small></div>
+ {% if role == 'admin' %}
+ <nav>{% for k,l,u in [('overview','Overview','/admin'),('trades','Trades','/admin/trades'),('events','News events','/admin/events'),('proposals','Decisions & risk','/admin/proposals'),('orders','Orders & fills','/admin/orders'),('sources','Sources','/admin/sources'),('email','Email','/admin/email'),('config','Configuration','/admin/config'),('costs','Costs','/admin/costs'),('system','System health','/admin/system'),('audit','Audit log','/admin/audit')] %}<a href="{{u}}" class="{{'on' if page==k}}">{{l}}</a>{% endfor %}<a href="/owner">Owner view</a><a href="/family">Family view</a></nav>
+ {% endif %}
+ {% if role %}<div class="who">{{ user }} ({{ role }}) · <a href="/logout">Sign out</a></div>{% endif %}
+</header>
+<main>
+{% if role and not safety.ok %}<div class="alert err"><b>Trading disabled.</b> The Alpaca paper-account safety check has not passed: {% for c in safety.checks or [] %}{% if not c.ok %}{{ c.detail }}. {% endif %}{% endfor %}{% if not safety.checks %}not yet run.{% endif %} Exits and reconciliation still run when an account is reachable.</div>{% endif %}
+{% block body %}{% endblock %}
+<p class="mut small" style="margin-top:30px">All execution is on the Alpaca paper-trading endpoint (paper-api.alpaca.markets). Figures come from Alpaca and the persisted audit trail; nothing is simulated. Times: IST (Asia/Kolkata) and ET (America/New_York). Rendered {{ now|both }}.</p>
+</main>
+{% block scripts %}{% endblock %}
+</body></html>

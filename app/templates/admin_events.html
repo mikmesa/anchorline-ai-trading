@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block title %}News events{% endblock %}
+{% block body %}
+<h1>News events</h1>
+<p class="small">Filter: {% for st in [None,'analysed','traded','rejected','bearish_signal','new'] %}<a href="/admin/events{{ '?status='+st if st else '' }}" class="pill {{ 'open' if status==st }}">{{ st or 'all' }}</a> {% endfor %}</p>
+{% if rejections %}<div class="card" style="margin-bottom:14px"><h2>Rejection reasons (7 days)</h2><div class="small">{% for k,v in rejections.items() %}<span class="pill">{{k}}: {{v}}</span> {% endfor %}</div></div>{% endif %}
+<div class="card">{% if events %}<table><tr><th>Published</th><th>Ticker</th><th>Headline / source</th><th>Category</th><th>Sentiment</th><th class="n">Conf.</th><th class="n">Cred.</th><th class="n">Score</th><th>Status / reason</th></tr>
+{% for e in events %}<tr><td class="small" style="white-space:nowrap">{{e.published_at|ist}}<div class="mut">{{e.published_at|ny}}</div></td><td><b>{{e.ticker or '—'}}</b></td>
+<td class="small wrap" style="max-width:380px"><a href="{{e.url}}" target="_blank" rel="noopener noreferrer">{{e.headline[:160]}}</a><div class="mut">{{e.publisher}}</div></td>
+<td class="small">{{e.category}}</td><td><span class="pill {{e.sentiment}}">{{e.sentiment}}</span></td><td class="n">{{e.confidence|num}}</td><td class="n">{{e.source_credibility|num}}</td><td class="n">{{e.score|num(1) if e.score is not none else '—'}}</td>
+<td class="small wrap" style="max-width:300px"><span class="pill {{e.status}}">{{e.status}}</span>{% if e.trade_id %} <a href="/admin/trade/{{e.trade_id}}">trade →</a>{% endif %}<div>{{ (e.rejection_reason or '')[:240] }}</div></td></tr>{% endfor %}</table>
+{% else %}<div class="empty">No events ingested yet.</div>{% endif %}</div>
+{% endblock %}
