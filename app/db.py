@@ -471,6 +471,10 @@ def init_db(url: str | None = None):
     kwargs: dict[str, Any] = {"future": True, "pool_pre_ping": True}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
+    elif url.startswith("postgresql+psycopg"):
+        # Neon's pooled endpoint (PgBouncer, transaction mode): no server-side prepared statements, short pool.
+        kwargs["connect_args"] = {"prepare_threshold": None, "connect_timeout": 10}
+        kwargs.update(pool_size=2, max_overflow=2, pool_recycle=300)
     _engine = create_engine(url, **kwargs)
     if url.startswith("sqlite"):
         @event.listens_for(_engine, "connect")
