@@ -76,6 +76,36 @@ class Engine:
             audit(s, "system", "startup_safety_check", {"ok": result.ok, "checks": result.checks})
         return eng
 
+    SAFETY_RETRY_SECONDS = 120
+    # Failures that only a configuration change (and therefore a redeploy) can fix are not retried.
+    NON_RETRYABLE_CHECKS = {"paper_endpoint", "credentials"}
+
+    def recheck_safety(self, broker_factory=None) -> dict:
+        """Re-run the full paper-account safety check while trading is disabled, so a transient Alpaca outage at
+        boot does not leave trading off until a manual restart. Enabling still requires every check to pass;
+        a passing system is never re-checked into a weaker state."""
+        if self.broker is not None and self.safety_ok:
+            return {"skipped": "safety check already passing"}
+        failed = {c["check"] for c in self.safety_checks if not c.get("ok")}
+        if failed & self.NON_RETRYABLE_CHECKS:
+            return {"skipped": f"configuration problem ({', '.join(sorted(failed))}); fix env vars and redeploy"}
+        last = getattr(self, "_last_safety_retry", None)
+        if last and (utcnow() - last).total_seconds() < self.SAFETY_RETRY_SECONDS:
+            return {"skipped": "retry backoff"}
+        self._last_safety_retry = utcnow()
+        result, broker = startup_safety_check(self.settings, broker_factory)
+        self.safety_checks, self.account_summary = result.checks, result.account_summary
+        with session_scope() as s:
+            kv_set(s, "safety_check", {"ok": result.ok, "checks": result.checks, "at": utcnow().isoformat()})
+            if result.ok and broker is not None:
+                self.broker, self.safety_ok = broker, True
+                self.fetcher.broker = broker
+                health(s, "paper_safety", "ok", "Safety check passed on retry; trading enabled")
+                audit(s, "system", "safety_check_recovered", {"checks": result.checks})
+            set_kill(s, "wrong_environment", not result.ok,
+                     result.reason if not result.ok else "Paper safety check passing (recovered on retry)")
+        return {"ok": result.ok, "reason": result.reason}
+
     def ensure_sources(self, s: Session) -> None:
         for sid, (name, stype, cred) in SOURCE_REGISTRY.items():
             if s.get(NewsSource, sid) is None:

@@ -104,6 +104,8 @@ class Runtime:
     def job_heartbeat(self):
         with session_scope() as s:
             mark_success(s, "scheduler_heartbeat")
+        if self.engine.broker is None:
+            return {"alive": True, "safety_recheck": self.engine.recheck_safety()}
         return "alive"
 
     def job_reports(self):

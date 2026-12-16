@@ -198,3 +198,61 @@ def test_evaluation_harness_has_no_critical_failures(fresh_db):
     types = {r["case_type"] for r in res["results"]}
     assert {"positive", "negative", "boundary", "missing_info", "contradictory", "wrong_identity", "stale",
             "adversarial"} <= types
+
+
+# ---------------------------------------------------------------- safety re-check after a failed boot
+def _boot_engine(monkeypatch, failing_factory, **env):
+    from app import settings as S
+    from app.engine import Engine
+    for k, v in {"APCA_API_KEY_ID": "k", "APCA_API_SECRET_KEY": "s", **env}.items():
+        monkeypatch.setenv(k, v)
+    S.reset_settings()
+    import app.engine as E
+    monkeypatch.setattr(E, "startup_safety_check", lambda st, f=None: __import__("app.broker", fromlist=["x"])
+                        .startup_safety_check(st, f or failing_factory))
+    return Engine.create(S.get_settings())
+
+
+class _Down:
+    def __init__(self, st):
+        pass
+
+    def get_account(self):
+        from app.broker import BrokerError
+        raise BrokerError("timeout calling GET /v2/account", None)
+
+
+def test_transient_outage_at_boot_recovers_without_restart(fresh_db, monkeypatch):
+    from app.safety_state import active_kills
+    from tests.conftest import MockBroker
+    eng = _boot_engine(monkeypatch, _Down)
+    assert eng.broker is None and not eng.safety_ok
+    with session_scope() as s:
+        assert "wrong_environment" in active_kills(s)
+    good = MockBroker()
+    r = eng.recheck_safety(lambda st: good)
+    assert r["ok"] and eng.broker is good and eng.safety_ok and eng.fetcher.broker is good
+    with session_scope() as s:
+        assert "wrong_environment" not in active_kills(s)
+        assert kv_get(s, "safety_check")["ok"] is True
+
+
+def test_recheck_is_throttled_and_stays_closed_on_failure(fresh_db, monkeypatch):
+    eng = _boot_engine(monkeypatch, _Down)
+    assert eng.recheck_safety(_Down)["ok"] is False
+    assert eng.recheck_safety(_Down) == {"skipped": "retry backoff"}
+    assert eng.broker is None and not eng.safety_ok
+
+
+def test_recheck_never_enables_live_endpoint_or_non_paper_account(fresh_db, monkeypatch):
+    from tests.conftest import MockBroker
+    eng = _boot_engine(monkeypatch, _Down, APCA_API_BASE_URL="https://api.alpaca.markets")
+    calls = []
+    assert "configuration problem" in eng.recheck_safety(lambda st: calls.append(1) or MockBroker())["skipped"]
+    assert calls == [] and eng.broker is None
+    # paper URL, but the account is not a paper account → stays disabled after retry
+    eng2 = _boot_engine(monkeypatch, _Down, APCA_API_BASE_URL="https://paper-api.alpaca.markets")
+    live = MockBroker()
+    live.account["account_number"] = "123456789"
+    eng2._last_safety_retry = None
+    assert eng2.recheck_safety(lambda st: live)["ok"] is False and eng2.broker is None
