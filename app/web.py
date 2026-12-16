@@ -149,6 +149,10 @@ def create_app(start_background: bool = True) -> FastAPI:
             rt.scheduler.shutdown(wait=False)
 
     if settings.serverless:
+        if os.environ.get("VERCEL") == "1" and settings.database_url.startswith("sqlite"):
+            raise RuntimeError("Serverless deployment needs a persistent database: set DATABASE_URL to the Neon "
+                               "Postgres connection string (Vercel → Storage → Neon). A local SQLite file would be "
+                               "lost between requests.")
         init_db()
     app = FastAPI(title="Anchorline Capital — AI Trading (PAPER)", lifespan=lifespan, docs_url=None, redoc_url=None,
                   openapi_url=None)

@@ -36,7 +36,9 @@ class Settings:
     apca_base_url: str = field(default_factory=lambda: _env("APCA_API_BASE_URL", APPROVED_TRADING_URL))
     apca_data_feed: str = field(default_factory=lambda: _env("APCA_DATA_FEED", "iex"))
 
-    database_url: str = field(default_factory=lambda: _env("DATABASE_URL", "sqlite:///./data/anchorline.db"))
+    # Neon's Vercel integration provides DATABASE_URL (older integrations: POSTGRES_URL).
+    database_url: str = field(default_factory=lambda: _env("DATABASE_URL") or _env("POSTGRES_URL")
+                              or "sqlite:///./data/anchorline.db")
     session_secret: str = field(default_factory=lambda: _env("SESSION_SECRET"), repr=False)
 
     admin_username: str = field(default_factory=lambda: _env("ADMIN_USERNAME"))
@@ -82,7 +84,8 @@ class Settings:
     cron_secret: str = field(default_factory=lambda: _env("CRON_SECRET"), repr=False)
     # Serverless hosts (Vercel sets VERCEL=1) cannot keep a background scheduler alive; jobs run on /api/cron/tick.
     serverless: bool = field(default_factory=lambda: _env("VERCEL") == "1" or _env("SERVERLESS").lower() == "true")
-    tick_budget_seconds: float = field(default_factory=lambda: float(_env("TICK_BUDGET_SECONDS", "40")))
+    # External pingers (cron-job.org) wait ~30 s; new jobs start only within this budget, later ones defer.
+    tick_budget_seconds: float = field(default_factory=lambda: float(_env("TICK_BUDGET_SECONDS", "20")))
 
     @property
     def llm_enabled(self) -> bool:

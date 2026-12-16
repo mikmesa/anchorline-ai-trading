@@ -278,3 +278,16 @@ def test_cron_tick_requires_secret_and_runs_due_jobs_once(fresh_db, monkeypatch)
         assert c.get("/api/cron/tick", headers={"x-cron-secret": "tick-secret-123"}).json()["ran"] == {}
         assert c.get("/health").json()["scheduler_mode"] == "cron tick every minute"
     web.RUNTIME.update(engine=None, runtime=None)
+
+
+def test_vercel_refuses_to_start_on_sqlite(monkeypatch):
+    import pytest
+
+    from app import settings as S
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///./data/x.db")
+    S.reset_settings()
+    from app import web
+    with pytest.raises(RuntimeError, match="Neon"):
+        web.create_app()
+    S.reset_settings()
