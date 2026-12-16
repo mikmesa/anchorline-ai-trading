@@ -485,10 +485,30 @@ def init_db(url: str | None = None):
     return _engine
 
 
+from sqlalchemy.ext.compiler import compiles as _compiles
+from sqlalchemy.types import VARCHAR as _VARCHAR
+
+
+@_compiles(_VARCHAR, "postgresql")
+def _pg_unbounded_varchar(type_, compiler, **kw):
+    """String(n) lengths are documentation here (SQLite never enforced them). On Postgres they would turn a
+    long label into a failed transaction, so text columns are unbounded there too."""
+    return "VARCHAR"
+
+
 def migrate(engine) -> list[str]:
-    """Additive migrations: add any model column missing from an existing table. Never drops or rewrites data."""
+    """Additive migrations: add any model column missing from an existing table. Never drops or rewrites data.
+    On Postgres also widens any bounded VARCHAR column created earlier (lossless)."""
     from sqlalchemy import inspect, text
     added = []
+    if engine.dialect.name == "postgresql":
+        with engine.begin() as conn:
+            rows = conn.execute(text(
+                "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema() "
+                "AND data_type = 'character varying' AND character_maximum_length IS NOT NULL")).all()
+            for t, c in rows:
+                conn.execute(text(f'ALTER TABLE "{t}" ALTER COLUMN "{c}" TYPE VARCHAR'))
+                added.append(f"{t}.{c} widened")
     insp = inspect(engine)
     for table in Base.metadata.sorted_tables:
         if not insp.has_table(table.name):
