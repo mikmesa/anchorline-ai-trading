@@ -101,7 +101,10 @@ class NewsFetcher:
         if self.broker is None:
             raise FeedError("Alpaca broker not available (credentials missing or safety check failed)")
         after = datetime.now(timezone.utc) - timedelta(hours=18)
-        items = self.broker.get_news(after=after, limit=50)
+        return self.alpaca_items(self.broker.get_news(after=after, limit=50))
+
+    @staticmethod
+    def alpaca_items(items: list[dict]) -> list[dict]:
         out = []
         for n in items:
             src = (n.get("source") or "unverified").lower()

@@ -59,5 +59,9 @@ services:
         sync: false
       - key: SEC_USER_AGENT
         sync: false
+      - key: PUBLIC_ASSESSMENT
+        value: "true"
+      - key: LLM_DAILY_BUDGET_USD
+        value: "2.0"
       - key: PUBLIC_URL
         sync: false

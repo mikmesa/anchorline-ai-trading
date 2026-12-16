@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block title %}Trust audit{% endblock %}
+{% block body %}
+<h1>Trust audit</h1>
+<p class="note">Each dimension shows the records behind it, not a green light. Where the evidence is missing or weak, it says so.</p>
+<div class="grid g2" style="margin-top:14px">{% for d in dims %}
+<div class="card"><h2>{{ d.dimension }}</h2><p class="small mut">{{ d.question }}</p><ul class="small">{% for e in d.evidence %}<li class="wrap">{{ e }}</li>{% endfor %}</ul></div>
+{% endfor %}</div>
+{% endblock %}

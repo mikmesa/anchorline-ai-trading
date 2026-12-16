@@ -71,3 +71,9 @@ def cost_summary(s: Session) -> dict:
             "today": round(by_day.get(ist_today(), 0.0), 4),
             "per_completed_trade": round(cumulative / len(completed), 4) if completed else None,
             "has_unknown": any(r.basis == "unknown" for r in rows)}
+
+
+def llm_spend_today(s: Session) -> float:
+    rows = s.execute(select(CostEntry).where(CostEntry.cost_date == ist_today())
+                     .where(CostEntry.item.in_(["llm_input_tokens", "llm_output_tokens"]))).scalars().all()
+    return sum(r.amount_usd or 0 for r in rows)

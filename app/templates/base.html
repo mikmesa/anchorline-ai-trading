@@ -37,12 +37,14 @@ code{background:#f0f2f5;padding:1px 5px;border-radius:3px;font-size:12px}
 <div class="paper">PAPER TRADING ONLY · ALPACA PAPER ACCOUNT · NO REAL MONEY</div>
 <header>
  <div class="brand">Anchorline Capital<small>AI Event-Driven Trading Pilot</small></div>
- {% if role == 'admin' %}
- <nav>{% for k,l,u in [('overview','Overview','/admin'),('trades','Trades','/admin/trades'),('events','News events','/admin/events'),('proposals','Decisions & risk','/admin/proposals'),('orders','Orders & fills','/admin/orders'),('sources','Sources','/admin/sources'),('email','Email','/admin/email'),('config','Configuration','/admin/config'),('costs','Costs','/admin/costs'),('system','System health','/admin/system'),('audit','Audit log','/admin/audit')] %}<a href="{{u}}" class="{{'on' if page==k}}">{{l}}</a>{% endfor %}<a href="/owner">Owner view</a><a href="/family">Family view</a></nav>
+ {% if role in ('admin','public') %}
+ <nav>{% for k,l,u in [('home','Start here','/'),('assessment','Outcomes','/assessment'),('trust','Trust audit','/assessment/trust'),('overview','Investment head','/admin'),('owner','Owner','/owner'),('family','Family','/family'),('trades','Trades','/admin/trades'),('events','News','/admin/events'),('proposals','Decisions','/admin/proposals'),('orders','Orders','/admin/orders'),('sources','Sources','/admin/sources'),('learning','Learning','/admin/learning'),('evaluation','Evaluation','/admin/evaluation'),('escalations','Kill criteria','/admin/escalations'),('email','Email','/admin/email'),('config','Config','/admin/config'),('costs','Costs','/admin/costs'),('system','Health','/admin/system'),('review','Daily review','/assessment/review'),('governance','Data & security','/assessment/governance'),('audit','Audit','/admin/audit')] %}{% if not (role=='admin' and k=='home') %}<a href="{{u}}" class="{{'on' if page==k}}">{{l}}</a>{% endif %}{% endfor %}</nav>
+ {% elif role in ('owner','family') %}<nav><a href="/{{role}}" class="on">My view</a><a href="/assessment">Outcomes</a><a href="/assessment/trust">Trust audit</a></nav>
  {% endif %}
- {% if role %}<div class="who">{{ user }} ({{ role }}) · <a href="/logout">Sign out</a></div>{% endif %}
+ {% if role == 'public' %}<div class="who">Public read-only assessment view · <a href="/login">Committee sign-in</a></div>{% elif role %}<div class="who">{{ user }} ({{ role }}) · <a href="/logout">Sign out</a></div>{% endif %}
 </header>
 <main>
+{% if public %}<div class="note" style="margin-bottom:14px"><b>Read-only assessment view.</b> No login is needed and nothing here can change the system. Settings change only through authenticated email from the authorised sender. Non-authorised email senders, subjects and login details are hidden.</div>{% endif %}
 {% if role and not safety.ok %}<div class="alert err"><b>Trading disabled.</b> The Alpaca paper-account safety check has not passed: {% for c in safety.checks or [] %}{% if not c.ok %}{{ c.detail }}. {% endif %}{% endfor %}{% if not safety.checks %}not yet run.{% endif %} Exits and reconciliation still run when an account is reachable.</div>{% endif %}
 {% block body %}{% endblock %}
 <p class="mut small" style="margin-top:30px">All execution is on the Alpaca paper-trading endpoint (paper-api.alpaca.markets). Figures come from Alpaca and the persisted audit trail; nothing is simulated. Times: IST (Asia/Kolkata) and ET (America/New_York). Rendered {{ now|both }}.</p>

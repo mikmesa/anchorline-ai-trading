@@ -10,6 +10,16 @@ pre-market report; applies authorised email instructions; and serves three role-
 > **Paper trading only.** The only trading endpoint the code will ever call is
 > `https://paper-api.alpaca.markets`. Any other value disables trading at startup. There is no live fallback.
 
+## For evaluators
+Open the deployed URL. The start page (`/`) is a **read-only, redacted assessment view that needs no login**. It
+links to the investment-head, owner and family views and to the Outcomes, Trust-audit, Evaluation, Learning,
+Kill-criteria and Data & security pages. Nothing on those pages can change the system. Configuration changes only
+through authenticated email from the authorised sender, and API/cron endpoints stay protected. Set
+`PUBLIC_ASSESSMENT=false` to require login everywhere. Product reasoning: [docs/PRODUCT.md](docs/PRODUCT.md).
+
+Evaluation harness: `python -m app.evaluation` (add `--failed-only` to re-run the failures from the latest stored
+run). It also runs automatically at every startup.
+
 ## Architecture (single deployable service)
 
 ```

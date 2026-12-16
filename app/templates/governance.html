@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block title %}Data &amp; security{% endblock %}
+{% block body %}
+<h1>Data governance and security</h1>
+<div class="card"><h2>Data flows</h2><table class="small"><tr><th>Data</th><th>Enters from</th><th>Sent to the LLM?</th><th>Stored</th><th>Who can see it</th><th>Retention / deletion</th><th>If the provider fails</th></tr>
+{% for f in flows %}<tr>{% for c in f %}<td class="wrap">{{ c }}</td>{% endfor %}</tr>{% endfor %}</table>
+<p class="small mut">LLM cross-check is currently <b>{{ 'enabled' if llm else 'disabled (no ANTHROPIC_API_KEY)' }}</b>; daily LLM spending cap ${{ llm_budget }}. When the cap is reached, the system falls back to rules only.</p></div>
+<div class="card" style="margin-top:14px"><h2>Controls</h2><table class="small">{% for k,v in controls %}<tr><td><b>{{k}}</b></td><td class="wrap">{{v}}</td></tr>{% endfor %}</table></div>
+<div class="card" style="margin-top:14px"><h2>Evidence-sufficiency rubric (applied before every trade)</h2>
+<p class="small">The system researches again only to close gaps it can close: identity, link, market data. Limits: at most {{limits[0]}} iterations, {{limits[1]}} extra source queries and {{limits[2]}} seconds per event. If required checks still fail, the decision is <b>no trade</b>. The missing items are recorded, and an escalation is raised when the event would otherwise have qualified.</p>
+<table class="small"><tr><th>Check</th><th>Required</th><th>Rule</th></tr>{% for c,req,d in rubric %}<tr><td><code>{{c}}</code></td><td>{{ 'yes' if req else 'no (scoring only)' }}</td><td class="wrap">{{d}}</td></tr>{% endfor %}</table></div>
+{% endblock %}

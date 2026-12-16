@@ -1,0 +1,30 @@
+{% extends "base.html" %}{% import "_macros.html" as m %}{% block title %}Assessment view{% endblock %}
+{% block body %}
+<h1>Anchorline Capital — autonomous news-driven paper-trading pilot</h1>
+<p class="wrap" style="max-width:900px">{{ ps.promise }}</p>
+<div class="grid g4" style="margin:14px 0">
+<div class="card kpi"><div class="l">Portfolio value (Alpaca)</div><div class="v">{% if p.available %}{{ p.equity|money }}{% else %}—{% endif %}</div><div class="s">{% if p.available %}{{ m.signp(p.return_pct) }} vs $100,000 start{% else %}Not yet synchronised with Alpaca{% endif %}</div></div>
+<div class="card kpi"><div class="l">Completed round trips</div><div class="v">{{ c.completed }} / 20</div><div class="s">Counted from Alpaca-confirmed fills; never manufactured</div></div>
+<div class="card kpi"><div class="l">Kill criteria active</div><div class="v {{ 'neg' if kills else 'pos' }}">{{ kills|length }}</div><div class="s">{% for k,v in kills.items() %}{{k}} ({{v.level}}) {% else %}None{% endfor %}</div></div>
+<div class="card kpi"><div class="l">Activated</div><div class="v" style="font-size:15px">{{ activated|both if activated else 'not yet' }}</div><div class="s">No activity before activation is claimed</div></div>
+</div>
+<h2>Choose a stakeholder view</h2>
+<div class="grid g3">
+<a class="card" href="/admin" style="color:inherit"><h2>Karthik — investment head</h2><p class="small">Every news event, the evidence checks, scores, risk checks, orders, fills, exits, source learning, costs and system health. Start with any trade and ask "why did the system buy this?"</p><span class="pill open">Operational view →</span></a>
+<a class="card" href="/owner" style="color:inherit"><h2>Mr Anand — owner</h2><p class="small">Portfolio value, return, risk status, recent decisions in plain language, and whether the system is operating safely.</p><span class="pill open">Owner summary →</span></a>
+<a class="card" href="/family" style="color:inherit"><h2>One of the 14 families</h2><p class="small">An equal 1/14 share of the practice portfolio: value, holdings and performance. No other family's data exists in the system.</p><span class="pill open">Family view →</span></a>
+</div>
+<h2 style="margin-top:20px">How to assess it</h2>
+<div class="grid g3">
+<a class="card" href="/assessment" style="color:inherit"><b>Outcomes and measurement</b><div class="small mut">Baseline, nine outcomes with measured status, operational vs financial metrics, assumptions register, kill criteria</div></a>
+<a class="card" href="/assessment/trust" style="color:inherit"><b>Trust audit</b><div class="small mut">Predictable, Honest, Verifiable, Responsive, Recoverable — each backed by records</div></a>
+<a class="card" href="/admin/evaluation" style="color:inherit"><b>Evaluation harness</b><div class="small mut">Positive, negative, boundary, missing, contradictory, wrong-identity, stale and adversarial cases</div></a>
+<a class="card" href="/admin/learning" style="color:inherit"><b>Learning loop</b><div class="small mut">Act → Signal → Capture → Store → Retrieve → Apply, with versioned changes</div></a>
+<a class="card" href="/assessment/governance" style="color:inherit"><b>Data and security</b><div class="small mut">What enters, what reaches the LLM, what is stored, who sees it</div></a>
+<a class="card" href="/assessment/review" style="color:inherit"><b>Daily operational review</b><div class="small mut">What failed, what was rejected, what needs attention</div></a>
+</div>
+<div class="grid g2" style="margin-top:20px">
+<div class="card"><h2>Who it serves</h2><ul class="small">{% for n,d in ps.person %}<li><b>{{n}}</b> — {{d}}</li>{% endfor %}</ul></div>
+<div class="card"><h2>The problem</h2><ul class="small">{% for x in ps.problem %}<li>{{x}}</li>{% endfor %}</ul></div>
+</div>
+{% endblock %}

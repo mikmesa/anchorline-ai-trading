@@ -109,6 +109,8 @@ class NewsEvent(Base):
     score_breakdown: Mapped[dict] = mapped_column(JSON, default=dict)
     status: Mapped[str] = mapped_column(String(20), default="new", index=True)  # new|analysed|evaluated|traded|rejected
     trade_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    evidence_report: Mapped[dict] = mapped_column(JSON, default=dict, nullable=True)
+    quality_flags: Mapped[list] = mapped_column(JSON, default=list, nullable=True)
 
 
 class TradeProposal(Base):
@@ -340,6 +342,116 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = _ts()
 
 
+class Escalation(Base):
+    """Raised when the system cannot safely act: insufficient evidence, rule conflict, failed exit, etc.
+    Escalations never block autonomous operation; they make problems visible to the committee."""
+    __tablename__ = "escalations"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    kind: Mapped[str] = mapped_column(String(50), index=True)
+    severity: Mapped[str] = mapped_column(String(12))      # critical|high|medium|low
+    message: Mapped[str] = mapped_column(Text)
+    entity_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    entity_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(12), default="open")   # open|resolved
+    resolution: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = _ts()
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class KillEvent(Base):
+    __tablename__ = "kill_events"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    criterion: Mapped[str] = mapped_column(String(50), index=True)
+    level: Mapped[str] = mapped_column(String(12))          # warning|pause_entries|shutdown
+    state: Mapped[str] = mapped_column(String(12))          # triggered|cleared
+    detail: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _ts()
+
+
+class LearningRecord(Base):
+    """ACT → SIGNAL → CAPTURE → STORE for one completed trade; RETRIEVE/APPLY read these."""
+    __tablename__ = "learning_records"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    trade_id: Mapped[str] = mapped_column(String(32), unique=True)
+    event_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    symbol: Mapped[str] = mapped_column(String(16))
+    source_ids: Mapped[list] = mapped_column(JSON, default=list)
+    category: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
+    tags: Mapped[list] = mapped_column(JSON, default=list)
+    act: Mapped[dict] = mapped_column(JSON, default=dict)          # decision + action taken
+    expected: Mapped[dict] = mapped_column(JSON, default=dict)     # expected direction/magnitude
+    actual: Mapped[dict] = mapped_column(JSON, default=dict)       # realised return, benchmark, holding
+    signal: Mapped[str] = mapped_column(String(30))                # meaningful difference, or none
+    source_factual_accuracy: Mapped[str] = mapped_column(String(20))   # not_disputed|contradicted|unknown
+    classification_accuracy: Mapped[str] = mapped_column(String(20))   # confirmed_by_primary|unconfirmed
+    directional_accuracy: Mapped[str] = mapped_column(String(12))      # correct|incorrect|neutral
+    trade_performance: Mapped[str] = mapped_column(String(12))         # win|loss|flat
+    market_condition: Mapped[str] = mapped_column(String(20))          # up|down|flat (SPY)
+    lesson: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = _ts()
+
+
+class EvalRun(Base):
+    __tablename__ = "eval_runs"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    suite_version: Mapped[str] = mapped_column(String(20))
+    trigger: Mapped[str] = mapped_column(String(30))
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    passed: Mapped[int] = mapped_column(Integer, default=0)
+    failed: Mapped[int] = mapped_column(Integer, default=0)
+    critical_failed: Mapped[int] = mapped_column(Integer, default=0)
+    deterministic: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = _ts()
+
+
+class EvalResult(Base):
+    __tablename__ = "eval_results"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    run_id: Mapped[str] = mapped_column(ForeignKey("eval_runs.id"), index=True)
+    test_id: Mapped[str] = mapped_column(String(40), index=True)
+    condition: Mapped[str] = mapped_column(String(60))
+    case_type: Mapped[str] = mapped_column(String(30))
+    error_type_guarded: Mapped[str] = mapped_column(String(20))   # false_positive|false_negative|both
+    severity: Mapped[str] = mapped_column(String(12))
+    input: Mapped[dict] = mapped_column(JSON, default=dict)
+    expected: Mapped[str] = mapped_column(Text)
+    actual: Mapped[str] = mapped_column(Text)
+    intermediate: Mapped[dict] = mapped_column(JSON, default=dict)
+    assertion: Mapped[str] = mapped_column(Text)
+    passed: Mapped[bool] = mapped_column(Boolean)
+    explanation: Mapped[str] = mapped_column(Text, default="")
+
+
+class BackupRecord(Base):
+    __tablename__ = "backup_records"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    path: Mapped[str] = mapped_column(Text)
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(20))        # created|verified|failed
+    restore_test: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = _ts()
+
+
+class DailyReview(Base):
+    __tablename__ = "daily_reviews"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    review_date: Mapped[str] = mapped_column(String(10), unique=True)
+    operational: Mapped[dict] = mapped_column(JSON, default=dict)
+    financial: Mapped[dict] = mapped_column(JSON, default=dict)
+    findings: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = _ts()
+
+
+class ExplanationFeedback(Base):
+    __tablename__ = "explanation_feedback"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    trade_id: Mapped[str] = mapped_column(String(32), index=True)
+    role: Mapped[str] = mapped_column(String(20))
+    understood: Mapped[bool] = mapped_column(Boolean)
+    verified_source: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = _ts()
+
+
 # ---------------------------------------------------------------------------
 _engine = None
 _Session: sessionmaker | None = None
@@ -366,8 +478,27 @@ def init_db(url: str | None = None):
             cur.execute("PRAGMA busy_timeout=30000")
             cur.close()
     Base.metadata.create_all(_engine)   # idempotent schema initialisation; never drops data
+    migrate(_engine)
     _Session = sessionmaker(bind=_engine, expire_on_commit=False, future=True)
     return _engine
+
+
+def migrate(engine) -> list[str]:
+    """Additive migrations: add any model column missing from an existing table. Never drops or rewrites data."""
+    from sqlalchemy import inspect, text
+    added = []
+    insp = inspect(engine)
+    for table in Base.metadata.sorted_tables:
+        if not insp.has_table(table.name):
+            continue
+        existing = {c["name"] for c in insp.get_columns(table.name)}
+        for col in table.columns:
+            if col.name not in existing:
+                ddl = f'ALTER TABLE {table.name} ADD COLUMN {col.name} {col.type.compile(engine.dialect)}'
+                with engine.begin() as conn:
+                    conn.execute(text(ddl))
+                added.append(f"{table.name}.{col.name}")
+    return added
 
 
 @contextmanager

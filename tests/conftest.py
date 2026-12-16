@@ -104,7 +104,8 @@ class MockBroker:
             o["status"] = "canceled"
 
     def get_asset(self, symbol):
-        return {"symbol": symbol, "name": f"{symbol} Inc. Common Stock", "class": "us_equity", "exchange": "NASDAQ",
+        names = {"AAPL": "Apple Inc. Common Stock", "XYZ": "Xyzzy Robotics Inc. Common Stock"}
+        return {"symbol": symbol, "name": names.get(symbol, f"{symbol} Inc. Common Stock"), "class": "us_equity", "exchange": "NASDAQ",
                 "status": "active", "tradable": True}
 
     def get_fill_activities(self, after=None):
@@ -123,7 +124,7 @@ class MockBroker:
     def get_daily_bars(self, symbol, days=30):
         return [{"c": self.prices.get(symbol, 50.0), "v": 5_000_000}] * 20
 
-    def get_news(self, after=None, limit=50):
+    def get_news(self, after=None, limit=50, symbols=None):
         return []
 
 
@@ -159,6 +160,7 @@ def engine(fresh_db, broker, monkeypatch):
 
     st = S.get_settings()
     eng = Engine(st, broker, fetcher=NoFeeds(st, broker), safety_ok=True)
+    eng._check_url = lambda url: (200, None) if url else (None, "no url")   # no network in unit tests
     monkeypatch.setattr("app.engine.utcnow", lambda: broker.now)
     with dbm.session_scope() as s:
         eng.ensure_sources(s)

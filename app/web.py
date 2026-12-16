@@ -20,7 +20,8 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import settings as S
 from .costs import cost_summary
-from .db import (AuditLog, ConfigHistory, CredibilityHistory, EmailInstruction, EmailReport, Fill, IncomingEmail,
+from .db import (AuditLog, BackupRecord, ConfigHistory, CredibilityHistory, DailyReview, EmailInstruction, EmailReport,
+                 Escalation, EvalResult, EvalRun, ExplanationFeedback, Fill, IncomingEmail, KillEvent, LearningRecord,
                  NewsEvent, NewsSource, Order, PortfolioSnapshot, SourcePoll, Trade, TradeProposal, as_utc, init_db,
                  kv_get, session_scope, utcnow)
 from .market_calendar import fmt_both, fmt_ist, fmt_ny
@@ -51,6 +52,9 @@ def _iso_dt(v):
 
 
 templates.env.filters["isodt"] = _iso_dt
+# Time filters accept datetimes or ISO strings (KV values are stored as ISO text).
+for _name, _fn in (("ist", fmt_ist), ("ny", fmt_ny), ("both", fmt_both)):
+    templates.env.filters[_name] = (lambda f: lambda v, *a, **k: f(_iso_dt(v), *a, **k) if isinstance(v, str) else f(v, *a, **k))(_fn)
 
 RUNTIME = {"engine": None, "runtime": None, "started_at": utcnow()}
 
@@ -87,6 +91,39 @@ def require(*roles: str):
             raise HTTPException(303, headers={"Location": "/login"})
         return role
     return dep
+
+
+def viewer(*roles: str):
+    """Read-only page access: signed-in roles, or the redacted public assessment view when enabled."""
+    def dep(request: Request) -> str:
+        role = request.session.get("role")
+        if role in roles:
+            request.state.role = role
+            return role
+        if S.get_settings().public_assessment and request.method == "GET":
+            request.state.role = "public"
+            return "public"
+        raise HTTPException(303, headers={"Location": "/login"})
+    return dep
+
+
+def _redact_email(e):
+    authorised = bool(e.authorised)
+    return {"received_at": e.received_at, "sender": e.sender if authorised else "[redacted: non-authorised sender]",
+            "subject": e.subject if authorised else "[redacted]", "authorised": authorised, "auth_detail":
+            e.auth_detail if authorised else "Rejected sender (details redacted in public view)",
+            "classification": e.classification, "decision": e.decision,
+            "decision_detail": (e.decision_detail or "") if authorised else "", "reply_status": e.reply_status}
+
+
+def _redact_audit(r):
+    detail = dict(r.detail or {}) if isinstance(r.detail, dict) else {"detail": str(r.detail)[:200]}
+    for k in ("ip", "sender", "from", "username"):
+        if k in detail:
+            detail[k] = "[redacted]"
+    actor = "user:[redacted]" if (r.actor or "").startswith("user:") else r.actor
+    return {"created_at": r.created_at, "actor": actor, "action": r.action, "status": r.status,
+            "entity_type": r.entity_type, "entity_id": r.entity_id, "detail": detail}
 
 
 def create_app(start_background: bool = True) -> FastAPI:
@@ -134,7 +171,8 @@ def create_app(start_background: bool = True) -> FastAPI:
     def ctx(request: Request, **kw):
         with session_scope() as s:
             safety = kv_get(s, "safety_check") or {}
-        return {"request": request, "role": request.session.get("role"), "user": request.session.get("user"),
+        role = getattr(request.state, "role", None) or request.session.get("role")
+        return {"request": request, "role": role, "public": role == "public", "user": request.session.get("user"),
                 "safety": safety, "now": utcnow(), "settings_family_label": settings.family_label, **kw}
 
     # ------------------------------------------------------------ public
@@ -188,7 +226,15 @@ def create_app(start_background: bool = True) -> FastAPI:
     @app.get("/")
     def root(request: Request):
         role = request.session.get("role")
-        return RedirectResponse({"admin": "/admin", "family": "/family", "owner": "/owner"}.get(role, "/login"), 303)
+        if role or not settings.public_assessment:
+            return RedirectResponse({"admin": "/admin", "family": "/family", "owner": "/owner"}.get(role, "/login"), 303)
+        request.state.role = "public"
+        from .assessment import THREE_PS, measurement
+        with session_scope() as s:
+            m = measurement(s)
+            return templates.TemplateResponse(request, "landing.html", ctx(
+                request, m=m, ps=THREE_PS, p=portfolio(s), c=trade_counts(s), activated=kv_get(s, "activated_at"),
+                kills=kv_get(s, "kill_state") or {}, page="home"))
 
     # ------------------------------------------------------------ shared data
     def equity_series(s, scale: float = 1.0):
@@ -201,7 +247,7 @@ def create_app(start_background: bool = True) -> FastAPI:
 
     # ------------------------------------------------------------ admin
     @app.get("/admin", response_class=HTMLResponse)
-    def admin(request: Request, role: str = Depends(require("admin"))):
+    def admin(request: Request, role: str = Depends(viewer("admin"))):
         with session_scope() as s:
             cfg, ver = load_config(s)
             data = dict(p=portfolio(s), c=trade_counts(s), ls=last_successes(s), cfg=cfg, cfg_version=ver,
@@ -222,7 +268,7 @@ def create_app(start_background: bool = True) -> FastAPI:
             return templates.TemplateResponse(request, "admin.html", ctx(request, **data, page="overview"))
 
     @app.get("/admin/trades", response_class=HTMLResponse)
-    def admin_trades(request: Request, role: str = Depends(require("admin"))):
+    def admin_trades(request: Request, role: str = Depends(viewer("admin"))):
         with session_scope() as s:
             trades = s.execute(select(Trade).order_by(Trade.created_at.desc())).scalars().all()
             events = {e.id: e for e in s.execute(select(NewsEvent).where(NewsEvent.id.in_([t.event_id for t in trades if t.event_id]))).scalars()}
@@ -230,7 +276,7 @@ def create_app(start_background: bool = True) -> FastAPI:
                                               c=trade_counts(s), page="trades"))
 
     @app.get("/admin/trade/{trade_id}", response_class=HTMLResponse)
-    def admin_trade(request: Request, trade_id: str, role: str = Depends(require("admin"))):
+    def admin_trade(request: Request, trade_id: str, role: str = Depends(viewer("admin"))):
         with session_scope() as s:
             t = s.get(Trade, trade_id)
             if not t:
@@ -244,11 +290,14 @@ def create_app(start_background: bool = True) -> FastAPI:
             if ev and ev.ticker:
                 related = s.execute(select(NewsEvent).where(NewsEvent.ticker == ev.ticker).where(NewsEvent.id != ev.id)
                                     .order_by(NewsEvent.published_at.desc()).limit(10)).scalars().all()
+            lrec = s.execute(select(LearningRecord).where(LearningRecord.trade_id == t.id)).scalar_one_or_none()
+            fb = s.execute(select(ExplanationFeedback).where(ExplanationFeedback.trade_id == t.id)).scalars().all()
             return templates.TemplateResponse(request, "admin_trade.html", ctx(
-                request, t=t, ev=ev, prop=prop, orders=orders, fills=fills, cred=cred, related=related, page="trades"))
+                request, t=t, ev=ev, prop=prop, orders=orders, fills=fills, cred=cred, related=related, lrec=lrec,
+                fb=fb, page="trades"))
 
     @app.get("/admin/events", response_class=HTMLResponse)
-    def admin_events(request: Request, status: str | None = None, role: str = Depends(require("admin"))):
+    def admin_events(request: Request, status: str | None = None, role: str = Depends(viewer("admin"))):
         with session_scope() as s:
             q = select(NewsEvent).order_by(NewsEvent.first_seen_at.desc()).limit(300)
             if status:
@@ -259,7 +308,7 @@ def create_app(start_background: bool = True) -> FastAPI:
                 page="events"))
 
     @app.get("/admin/proposals", response_class=HTMLResponse)
-    def admin_proposals(request: Request, role: str = Depends(require("admin"))):
+    def admin_proposals(request: Request, role: str = Depends(viewer("admin"))):
         with session_scope() as s:
             props = s.execute(select(TradeProposal).order_by(TradeProposal.created_at.desc()).limit(300)).scalars().all()
             events = {e.id: e for e in s.execute(select(NewsEvent).where(NewsEvent.id.in_([p.event_id for p in props]))).scalars()}
@@ -267,7 +316,7 @@ def create_app(start_background: bool = True) -> FastAPI:
                                               page="proposals", weights=WEIGHTS, methodology=METHODOLOGY))
 
     @app.get("/admin/orders", response_class=HTMLResponse)
-    def admin_orders(request: Request, role: str = Depends(require("admin"))):
+    def admin_orders(request: Request, role: str = Depends(viewer("admin"))):
         with session_scope() as s:
             orders = s.execute(select(Order).order_by(Order.created_at.desc()).limit(500)).scalars().all()
             fills = s.execute(select(Fill).order_by(Fill.transaction_time.desc()).limit(500)).scalars().all()
@@ -275,7 +324,7 @@ def create_app(start_background: bool = True) -> FastAPI:
                                               page="orders"))
 
     @app.get("/admin/sources", response_class=HTMLResponse)
-    def admin_sources(request: Request, role: str = Depends(require("admin"))):
+    def admin_sources(request: Request, role: str = Depends(viewer("admin"))):
         with session_scope() as s:
             sources = s.execute(select(NewsSource).order_by(NewsSource.current_credibility.desc())).scalars().all()
             hist = s.execute(select(CredibilityHistory).order_by(CredibilityHistory.created_at.desc()).limit(200)).scalars().all()
@@ -286,9 +335,11 @@ def create_app(start_background: bool = True) -> FastAPI:
                 page="sources"))
 
     @app.get("/admin/email", response_class=HTMLResponse)
-    def admin_email(request: Request, role: str = Depends(require("admin"))):
+    def admin_email(request: Request, role: str = Depends(viewer("admin"))):
         with session_scope() as s:
             inc = s.execute(select(IncomingEmail).order_by(IncomingEmail.created_at.desc()).limit(200)).scalars().all()
+            if role == "public":
+                inc = [_redact_email(e) for e in inc]
             instr = s.execute(select(EmailInstruction).order_by(EmailInstruction.created_at.desc()).limit(200)).scalars().all()
             reports = s.execute(select(EmailReport).order_by(EmailReport.created_at.desc()).limit(50)).scalars().all()
             return templates.TemplateResponse(request, "admin_email.html", ctx(
@@ -298,7 +349,7 @@ def create_app(start_background: bool = True) -> FastAPI:
                 sender=settings.email_sender or "(not configured)"))
 
     @app.get("/admin/report/{rid}", response_class=HTMLResponse)
-    def admin_report(request: Request, rid: str, role: str = Depends(require("admin"))):
+    def admin_report(request: Request, rid: str, role: str = Depends(viewer("admin"))):
         with session_scope() as s:
             r = s.get(EmailReport, rid)
             if not r:
@@ -306,7 +357,7 @@ def create_app(start_background: bool = True) -> FastAPI:
             return templates.TemplateResponse(request, "admin_report.html", ctx(request, r=r, page="email"))
 
     @app.get("/admin/config", response_class=HTMLResponse)
-    def admin_config(request: Request, role: str = Depends(require("admin"))):
+    def admin_config(request: Request, role: str = Depends(viewer("admin"))):
         with session_scope() as s:
             cfg, ver = load_config(s)
             hist = s.execute(select(ConfigHistory).order_by(ConfigHistory.version.desc()).limit(100)).scalars().all()
@@ -319,13 +370,13 @@ def create_app(start_background: bool = True) -> FastAPI:
                            "Leverage / margin / shorting / options": "Not permitted", "Audit trail": "Always on"}))
 
     @app.get("/admin/costs", response_class=HTMLResponse)
-    def admin_costs(request: Request, role: str = Depends(require("admin"))):
+    def admin_costs(request: Request, role: str = Depends(viewer("admin"))):
         with session_scope() as s:
             return templates.TemplateResponse(request, "admin_costs.html", ctx(request, costs=cost_summary(s),
                                               c=trade_counts(s), page="costs"))
 
     @app.get("/admin/system", response_class=HTMLResponse)
-    def admin_system(request: Request, role: str = Depends(require("admin"))):
+    def admin_system(request: Request, role: str = Depends(viewer("admin"))):
         with session_scope() as s:
             rt = RUNTIME.get("runtime")
             return templates.TemplateResponse(request, "admin_system.html", ctx(
@@ -336,9 +387,11 @@ def create_app(start_background: bool = True) -> FastAPI:
                 page="system"))
 
     @app.get("/admin/audit", response_class=HTMLResponse)
-    def admin_audit(request: Request, role: str = Depends(require("admin"))):
+    def admin_audit(request: Request, role: str = Depends(viewer("admin"))):
         with session_scope() as s:
             rows = s.execute(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(500)).scalars().all()
+            if role == "public":
+                rows = [_redact_audit(r) for r in rows]
             return templates.TemplateResponse(request, "admin_audit.html", ctx(request, rows=rows, page="audit"))
 
     @app.get("/api/admin/status")
@@ -352,7 +405,7 @@ def create_app(start_background: bool = True) -> FastAPI:
 
     # ------------------------------------------------------------ family
     @app.get("/family", response_class=HTMLResponse)
-    def family(request: Request, role: str = Depends(require("family", "admin"))):
+    def family(request: Request, role: str = Depends(viewer("family", "admin"))):
         share = settings.family_share_pct / 100
         with session_scope() as s:
             p = portfolio(s)
@@ -370,7 +423,7 @@ def create_app(start_background: bool = True) -> FastAPI:
 
     # ------------------------------------------------------------ owner
     @app.get("/owner", response_class=HTMLResponse)
-    def owner(request: Request, role: str = Depends(require("owner", "admin"))):
+    def owner(request: Request, role: str = Depends(viewer("owner", "admin"))):
         with session_scope() as s:
             p = portfolio(s)
             decisions = s.execute(select(Trade).where(Trade.entry_qty > 0).order_by(Trade.created_at.desc()).limit(8)).scalars().all()
@@ -378,6 +431,100 @@ def create_app(start_background: bool = True) -> FastAPI:
             return templates.TemplateResponse(request, "owner.html", ctx(
                 request, p=p, c=trade_counts(s), decisions=decisions, events=events, series=equity_series(s),
                 rejections=rejection_summary(s, utcnow() - timedelta(hours=24)), ls=last_successes(s)))
+
+    # ------------------------------------------------------------ assessment pages (read-only)
+    @app.get("/assessment", response_class=HTMLResponse)
+    def assessment_page(request: Request, role: str = Depends(viewer("admin", "owner", "family"))):
+        from .assessment import (OUTCOMES, THREE_PS, assumptions, baseline, kill_criteria_table, measurement,
+                                 outcome_status)
+        with session_scope() as s:
+            m = measurement(s)
+            return templates.TemplateResponse(request, "assessment.html", ctx(
+                request, m=m, ps=THREE_PS, outcomes=dict(OUTCOMES), ostatus=outcome_status(s, m),
+                assumptions=assumptions(s, m), base=baseline(s), kc=kill_criteria_table(),
+                kills=kv_get(s, "kill_state") or {}, warnings=kv_get(s, "warnings") or {},
+                cfg_hist=s.execute(select(ConfigHistory).order_by(ConfigHistory.version.desc()).limit(20)).scalars().all(),
+                page="assessment"))
+
+    @app.get("/assessment/trust", response_class=HTMLResponse)
+    def trust_page(request: Request, role: str = Depends(viewer("admin", "owner", "family"))):
+        from .assessment import measurement, trust_audit
+        with session_scope() as s:
+            return templates.TemplateResponse(request, "trust.html", ctx(
+                request, dims=trust_audit(s, measurement(s)), page="trust"))
+
+    @app.get("/assessment/governance", response_class=HTMLResponse)
+    def governance_page(request: Request, role: str = Depends(viewer("admin", "owner", "family"))):
+        from .assessment import DATA_FLOWS, SECURITY_CONTROLS
+        from .evidence import EVIDENCE_RUBRIC, MAX_RESEARCH_ITERATIONS, MAX_SOURCE_QUERIES, RESEARCH_TIME_BUDGET_SECONDS
+        return templates.TemplateResponse(request, "governance.html", ctx(
+            request, flows=DATA_FLOWS, controls=SECURITY_CONTROLS, rubric=EVIDENCE_RUBRIC,
+            limits=(MAX_RESEARCH_ITERATIONS, MAX_SOURCE_QUERIES, RESEARCH_TIME_BUDGET_SECONDS),
+            llm=settings.llm_enabled, llm_budget=settings.llm_daily_budget_usd, page="governance"))
+
+    @app.get("/assessment/review", response_class=HTMLResponse)
+    def review_page(request: Request, role: str = Depends(viewer("admin", "owner", "family"))):
+        from .assessment import daily_review
+        with session_scope() as s:
+            live = daily_review(s, utcnow().date().isoformat())
+            past = s.execute(select(DailyReview).order_by(DailyReview.review_date.desc()).limit(10)).scalars().all()
+            return templates.TemplateResponse(request, "review.html", ctx(request, live=live, past=past, page="review"))
+
+    @app.get("/admin/evaluation", response_class=HTMLResponse)
+    def evaluation_page(request: Request, role: str = Depends(viewer("admin"))):
+        with session_scope() as s:
+            runs = s.execute(select(EvalRun).order_by(EvalRun.created_at.desc()).limit(10)).scalars().all()
+            results = s.execute(select(EvalResult).where(EvalResult.run_id == runs[0].id)).scalars().all() if runs else []
+            order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+            results = sorted(results, key=lambda r: (r.passed, order.get(r.severity, 9), r.test_id))
+            return templates.TemplateResponse(request, "admin_evaluation.html", ctx(
+                request, runs=runs, results=results, page="evaluation"))
+
+    @app.get("/admin/escalations", response_class=HTMLResponse)
+    def escalations_page(request: Request, role: str = Depends(viewer("admin"))):
+        from .assessment import kill_criteria_table
+        with session_scope() as s:
+            return templates.TemplateResponse(request, "admin_escalations.html", ctx(
+                request, esc=s.execute(select(Escalation).order_by(Escalation.created_at.desc()).limit(200)).scalars().all(),
+                kev=s.execute(select(KillEvent).order_by(KillEvent.created_at.desc()).limit(100)).scalars().all(),
+                kills=kv_get(s, "kill_state") or {}, warnings=kv_get(s, "warnings") or {}, kc=kill_criteria_table(),
+                backups=s.execute(select(BackupRecord).order_by(BackupRecord.created_at.desc()).limit(10)).scalars().all(),
+                page="escalations"))
+
+    @app.get("/admin/learning", response_class=HTMLResponse)
+    def learning_page(request: Request, role: str = Depends(viewer("admin"))):
+        with session_scope() as s:
+            recs = s.execute(select(LearningRecord).order_by(LearningRecord.created_at.desc())).scalars().all()
+            hist = s.execute(select(CredibilityHistory).order_by(CredibilityHistory.created_at.desc()).limit(100)).scalars().all()
+            cats: dict = {}
+            for r in recs:
+                c = cats.setdefault(r.category or "unknown", {"n": 0, "correct": 0, "incorrect": 0, "neutral": 0})
+                c["n"] += 1
+                c[r.directional_accuracy] = c.get(r.directional_accuracy, 0) + 1
+            from .learning import retrieve_adjustment
+            for k in cats:
+                cats[k]["adj"] = retrieve_adjustment(s, k, None)
+            cfg_hist = s.execute(select(ConfigHistory).order_by(ConfigHistory.version.desc()).limit(20)).scalars().all()
+            return templates.TemplateResponse(request, "admin_learning.html", ctx(
+                request, recs=recs, hist=hist, cats=cats, cfg_hist=cfg_hist, page="learning"))
+
+    _fb_hits: dict[str, list[float]] = defaultdict(list)
+
+    @app.post("/api/feedback")
+    def feedback(request: Request, trade_id: str = Form(...), understood: str = Form(...),
+                 verified: str = Form("no")):
+        ip = request.client.host if request.client else "?"
+        now = time.time()
+        _fb_hits[ip] = [t for t in _fb_hits[ip] if now - t < 3600]
+        if len(_fb_hits[ip]) >= 20:
+            raise HTTPException(429, "too many feedback submissions")
+        _fb_hits[ip].append(now)
+        with session_scope() as s:
+            if not s.get(Trade, trade_id[:32]):
+                raise HTTPException(404, "trade not found")
+            s.add(ExplanationFeedback(trade_id=trade_id[:32], role=request.session.get("role") or "public",
+                                      understood=understood == "yes", verified_source=verified == "yes"))
+        return RedirectResponse(f"/admin/trade/{trade_id[:32]}?thanks=1", 303)
 
     # ------------------------------------------------------------ optional external tick
     @app.post("/api/cron/tick")

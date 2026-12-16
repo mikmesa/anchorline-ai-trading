@@ -1,6 +1,7 @@
 """Autonomous scheduler. In-process APScheduler + DB-backed job locks + execution log."""
 from __future__ import annotations
 
+import json
 import logging
 import os
 import socket
@@ -17,7 +18,7 @@ from .db import (JobLock, SchedulerExecution, as_utc, audit, health, kv_get, kv_
                  utcnow)
 from .emailer import deliver_report
 from .engine import Engine
-from .market_calendar import NY
+from .market_calendar import IST, NY
 
 log = logging.getLogger("anchorline.jobs")
 HOLDER = f"{socket.gethostname()}:{os.getpid()}"
@@ -153,6 +154,40 @@ class Runtime:
                 health(s, "email", "degraded", f"Report {key} not sent: {r.provider_response}")
             return r.status
 
+    def job_backup(self):
+        from .safety_state import create_and_verify_backup
+        return create_and_verify_backup()
+
+    def job_daily_review(self):
+        """Daily operational review (IST date). Idempotent per day; refreshed until the day ends."""
+        from .assessment import daily_review
+        from .db import DailyReview
+        from sqlalchemy import select
+        day = utcnow().astimezone(IST).date().isoformat()
+        with session_scope() as s:
+            r = daily_review(s, day)
+            row = s.execute(select(DailyReview).where(DailyReview.review_date == day)).scalar_one_or_none()
+            if row is None:
+                row = DailyReview(review_date=day)
+                s.add(row)
+            row.operational = json.loads(json.dumps(r["operational"], default=str))
+            row.financial = json.loads(json.dumps(r["financial"], default=str))
+            row.findings = r["findings"]
+        return {"day": day, "findings": len(r["findings"])}
+
+    def job_evaluation(self):
+        from .evaluation import run_suite
+        res = run_suite(trigger="startup")
+        with session_scope() as s:
+            if res["critical_failed"]:
+                from .safety_state import raise_escalation
+                raise_escalation(s, "evaluation_critical_failure", "critical",
+                                 f"{res['critical_failed']} critical evaluation case(s) failed at startup")
+            audit(s, "system", "evaluation_run", {k: res[k] for k in ("total", "passed", "failed", "critical_failed",
+                                                                      "deterministic")},
+                  "ok" if not res["failed"] else "warning")
+        return {k: res[k] for k in ("total", "passed", "failed", "critical_failed")}
+
     def job_eod(self):
         if self.engine.broker is None:
             return "no broker"
@@ -184,6 +219,7 @@ class Runtime:
                     health(s, "scheduler", "info", f"Restart detected; scheduler was idle for {gap}. Running recovery.")
             audit(s, "system", "startup_recovery", {"last_heartbeat": last})
         run_job("snapshot", self.job_snapshot)
+        run_job("evaluation", self.job_evaluation)
         if self.engine.broker:
             run_job("startup_reconcile", lambda: {"orders": self.engine.reconcile_orders(),
                                                   "positions": self.engine.reconcile_positions()})
@@ -205,6 +241,8 @@ class Runtime:
         add("reports", self.job_reports, 60, 50)
         add("snapshot_costs_health", self.job_snapshot, 300, 10)
         add("end_of_day", self.job_eod, 600, 90)
+        add("backup", self.job_backup, 6 * 3600, 120)
+        add("daily_review", self.job_daily_review, 3600, 150)
         sch.start()
         with session_scope() as s:
             kv_set(s, "scheduler_started_at", utcnow().isoformat())

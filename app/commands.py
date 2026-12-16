@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from . import settings as S
 from .broker import scrub
-from .db import EmailInstruction, IncomingEmail, audit, kv_get, mark_success, session_scope, utcnow
+from .db import ConfigHistory, EmailInstruction, IncomingEmail, audit, kv_get, mark_success, session_scope, utcnow
 from .emailer import send_email
 from .news_sources import strip_html
 from .runtime_config import LABELS, apply_changes, load_config
@@ -51,7 +51,7 @@ MALICIOUS = [
 COMMAND_HINTS = re.compile(
     r"\b(position|confidence|threshold|score|credibility|cash reserve|daily loss|drawdown|exposure|stop[- ]loss|"
     r"take[- ]profit|holding period|pause|resume|unpause|halt|purchases|buying|new positions|exclude|sector|"
-    r"open positions|entries|do not (buy|trade))\b", re.I)
+    r"open positions|entries|do not (buy|trade)|revert|undo|roll ?back)\b", re.I)
 
 NUM = r"(\d+(?:\.\d+)?)"
 
@@ -132,7 +132,9 @@ def parse_instructions(subject: str, body: str) -> ParseResult:
             pi.key, pi.value = key, value
 
         m = None
-        if re.search(r"\b(stop|disable|halt|no|cease|suspend)\b[^.]{0,30}\b(new (positions|purchases|buys|entries|trades)|opening|buying|purchases)\b", low):
+        if re.search(r"\b(revert|undo|roll ?back|reverse)\b[^.]{0,40}\b(last|previous|latest|recent)\b[^.]{0,30}\b(change|configuration|config|instruction|setting)s?\b", low):
+            setv("__revert__", True)
+        elif re.search(r"\b(stop|disable|halt|no|cease|suspend)\b[^.]{0,30}\b(new (positions|purchases|buys|entries|trades)|opening|buying|purchases)\b", low):
             setv("new_entries_enabled", False)
         elif re.search(r"\b(enable|allow|restart|resume)\b[^.]{0,20}\b(new (positions|purchases|buys|entries)|buying|purchases)\b", low):
             setv("new_entries_enabled", True)
@@ -255,6 +257,18 @@ def process_message(s: Session, settings: S.Settings, raw: bytes, uid: str | Non
         if pi.decision in ("rejected", "ambiguous"):
             continue
         key = pi.key
+        if key == "__revert__":
+            prev_row = s.execute(select(ConfigHistory).order_by(ConfigHistory.version.desc()).offset(1).limit(1)).scalar_one_or_none()
+            if prev_row is None:
+                pi.decision, pi.reason = "rejected", "There is no earlier configuration version to revert to"
+                continue
+            for k2, v2 in prev_row.config.items():
+                if k2 in current and current[k2] != v2:
+                    changes[k2] = v2
+            pi.reason = f"Revert to configuration v{prev_row.version}"
+            if not changes:
+                pi.decision, pi.reason = "rejected", "Previous configuration is identical; nothing to revert"
+            continue
         if key.startswith("excluded_symbols:"):
             base = set(changes.get("excluded_symbols", current["excluded_symbols"]))
             (base.add if key.endswith("add") else base.discard)(pi.value)
@@ -282,6 +296,11 @@ def process_message(s: Session, settings: S.Settings, raw: bytes, uid: str | Non
             for pi in pr.instructions:
                 pi.decision = "applied"
             rec.decision = "applied"
+            from .safety_state import manual_criteria_reset, set_kill
+            if changes.get("trading_paused") is False:
+                cleared = manual_criteria_reset(s, f"email:{sender}")
+                if cleared:
+                    rec.decision_detail = f"Manual kill criteria reset: {cleared}. "
         except (ValidationError, ValueError) as e:
             msg_txt = str(e).split("\n")[0][:300]
             for pi in pr.instructions:
@@ -294,7 +313,7 @@ def process_message(s: Session, settings: S.Settings, raw: bytes, uid: str | Non
                                previous_value=None if prev is None else str(prev),
                                new_value=str(changes.get(pi.key)) if pi.decision == "applied" else None,
                                decision=pi.decision, reason=pi.reason))
-    rec.decision_detail = "; ".join(f"{p.decision}: {p.text[:80]}" + (f" ({p.reason})" if p.reason else "")
+    rec.decision_detail = (rec.decision_detail or "") + "; ".join(f"{p.decision}: {p.text[:80]}" + (f" ({p.reason})" if p.reason else "")
                                     for p in pr.instructions)[:2000]
     audit(s, "email", f"email_command_{rec.decision}", {"changes": changes if rec.decision == "applied" else {},
                                                          "detail": rec.decision_detail}, "ok", "incoming_email", rec.id)
@@ -304,7 +323,9 @@ def process_message(s: Session, settings: S.Settings, raw: bytes, uid: str | Non
              f"Your email: \"{subject}\" received {received:%Y-%m-%d %H:%M} UTC.", ""]
     for pi in pr.instructions:
         label = LABELS.get(pi.key or "", pi.key or "unrecognised")
-        if pi.decision == "applied":
+        if pi.decision == "applied" and pi.key == "__revert__":
+            lines.append(f"- APPLIED {pi.reason}: " + ", ".join(f"{LABELS.get(k, k)} {current.get(k)} → {v}" for k, v in changes.items()))
+        elif pi.decision == "applied":
             lines.append(f"- APPLIED {label}: {current.get(pi.key)} → {changes.get(pi.key)}")
         else:
             lines.append(f"- {pi.decision.upper()}: \"{pi.text[:160]}\" — {pi.reason}")

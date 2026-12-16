@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block title %}Daily review{% endblock %}
+{% block body %}
+<h1>Daily operational review</h1>
+<div class="card"><h2>Right now (last 24 hours)</h2><ul class="small">{% for f in live.findings %}<li class="wrap">{{f}}</li>{% endfor %}</ul>
+<table class="small"><tr><th>Reports delivered</th><td>{{ live.operational.reports.sent }}/{{ live.operational.reports.total }}</td><th>Open escalations</th><td>{{ live.operational.open_escalations }}</td><th>Kill triggers (pilot)</th><td>{{ live.operational.kill_triggers }}</td></tr>
+<tr><th>Feed polls</th><td>{{ live.operational.feed_polls }}</td><th>Orders</th><td>{{ live.operational.orders_by_status }}</td><th>Cost today</th><td>{{ live.operational.cost_today_usd|money }}</td></tr></table></div>
+<div class="card" style="margin-top:14px"><h2>Stored daily reviews</h2>{% if past %}<table class="small"><tr><th>Date (IST)</th><th>Findings</th><th>Round trips</th><th>Return</th></tr>{% for r in past %}<tr><td>{{r.review_date}}</td><td class="wrap">{% for f in r.findings %}{{f}}<br>{% endfor %}</td><td class="n">{{ r.financial.completed_round_trips }}</td><td class="n">{{ r.financial.return_pct if r.financial.return_pct is not none else '—' }}</td></tr>{% endfor %}</table>{% else %}<div class="empty">No daily review stored yet. The scheduler stores one every hour once deployed.</div>{% endif %}</div>
+{% endblock %}

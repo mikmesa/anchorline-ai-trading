@@ -1,0 +1,30 @@
+{% extends "base.html" %}{% block title %}Outcomes &amp; measurement{% endblock %}
+{% block body %}
+<h1>Outcomes, baseline and measurement</h1>
+<p class="note">Operational success (the system ran correctly) is reported separately from financial performance (the trades made money). A technically successful trade is not necessarily a good investment decision. No return is promised.</p>
+<div class="grid g2" style="margin-top:14px">
+<div class="card"><h2>Baseline</h2><table class="small">
+<tr><td>Initial capital (pilot definition)</td><td class="n">{{ base.initial_capital|money }}</td></tr>
+<tr><td>Alpaca equity at first sync</td><td class="n">{{ base.alpaca_equity|money if base.alpaca_equity is defined else 'not captured yet' }}</td></tr>
+<tr><td>Alpaca cash at first sync</td><td class="n">{{ base.alpaca_cash|money if base.alpaca_cash is defined else '—' }}</td></tr>
+<tr><td>Positions / open orders at first sync</td><td class="n">{{ base.starting_positions if base.starting_positions is defined else '—' }} / {{ base.starting_open_orders if base.starting_open_orders is defined else '—' }}</td></tr>
+<tr><td>Captured at</td><td class="n">{{ base.captured_at or '—' }}</td></tr>
+<tr><td>System activated</td><td class="n">{{ base.activated_at|both if base.activated_at else '—' }}</td></tr>
+<tr><td>Manual research before the system</td><td class="n">~{{ base.manual_research_hours_per_day }} h per trading day (stated by the firm, not measured)</td></tr>
+</table></div>
+<div class="card"><h2>Outcome status</h2><table class="small"><tr><th>Outcome</th><th>Status</th><th>Evidence</th></tr>
+{% for o in ostatus %}<tr><td class="wrap">{{ outcomes[o.id] }}</td><td><span class="pill {{ 'ok' if o.status=='met' else ('error' if o.status=='not met' else 'degraded') }}">{{ o.status }}</span></td><td class="wrap mut">{{ o.evidence }}</td></tr>{% endfor %}</table></div>
+</div>
+<div class="grid g3" style="margin-top:14px">
+<div class="card"><h2>Financial performance</h2><table class="small">{% for k,v in m.financial.items() %}<tr><td>{{ k.replace('_',' ') }}</td><td class="n">{{ '—' if v is none else v }}</td></tr>{% endfor %}</table></div>
+<div class="card"><h2>Decision quality</h2><table class="small">{% for k,v in m.decision_quality.items() %}<tr><td>{{ k.replace('_',' ') }}</td><td class="n">{{ '—' if v is none else v }}</td></tr>{% endfor %}</table>
+<p class="small mut">Signal accuracy uses return relative to SPY, so a market-wide move does not count for or against a source.</p></div>
+<div class="card"><h2>Operational</h2><table class="small">{% for k,v in m.operational.items() %}<tr><td>{{ k.replace('_',' ') }}</td><td class="wrap small">{% if v is mapping %}{% for a,b in v.items() %}{{a}}: {{b}}<br>{% else %}—{% endfor %}{% else %}{{ '—' if v is none else v }}{% endif %}</td></tr>{% endfor %}</table></div>
+</div>
+<div class="card" style="margin-top:14px"><h2>Kill criteria and warning thresholds</h2>
+<p class="small">Level <b>pause_entries</b>: no new positions; exits, reconciliation, reporting and email continue. Level <b>shutdown</b>: no orders at all; monitoring and reporting continue. No AI component can override these.</p>
+<table class="small"><tr><th>Criterion</th><th>Level</th><th>Warning at</th><th>Recovery</th><th>State</th></tr>{% for k in kc %}<tr><td class="wrap"><b>{{k.id}}</b><div class="mut">{{k.description}}</div></td><td>{{k.level}}</td><td>{{k.warning}}</td><td class="wrap">{{k.recovery}}</td><td>{% if k.id in kills %}<span class="pill error">ACTIVE</span><div class="small">{{ kills[k.id].detail }}</div>{% else %}<span class="pill ok">clear</span>{% endif %}</td></tr>{% endfor %}</table>
+{% if warnings %}<h3>Active warnings</h3><ul class="small">{% for k,v in warnings.items() %}<li><b>{{k}}</b>: {{v.detail}} (since {{v.since}})</li>{% endfor %}</ul>{% endif %}</div>
+<div class="card" style="margin-top:14px"><h2>Assumptions register</h2><table class="small"><tr><th>Assumption</th><th>Status</th><th>Evidence</th></tr>{% for a in assumptions %}<tr><td class="wrap">{{a.assumption}}</td><td><span class="pill {{ 'ok' if a.status=='validated' else 'degraded' }}">{{a.status}}</span></td><td class="wrap mut">{{a.evidence}}</td></tr>{% endfor %}</table></div>
+<div class="card" style="margin-top:14px"><h2>Configuration history (every change is versioned)</h2><table class="small"><tr><th>Version</th><th>When</th><th>Changed by</th><th>Reason</th><th>Changes</th></tr>{% for h in cfg_hist %}<tr><td>v{{h.version}}</td><td>{{h.created_at|both}}</td><td>{{h.changed_by if not public or h.changed_by in ('system','default') or 'squad_1' in h.changed_by else '[redacted]'}}</td><td class="wrap">{{h.reason}}</td><td class="wrap">{{ h.changed_keys|join(", ") or "initial" }}</td></tr>{% endfor %}</table></div>
+{% endblock %}

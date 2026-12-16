@@ -193,6 +193,13 @@ def build_report(s: Session, settings: S.Settings, report_day: date, kind: str =
         f"{sum(1 for i in instr if i.decision == 'ambiguous')} needing clarification. Config version v{version}.")
     for i in instr:
         add(f"   - {i.decision.upper()}: \"{i.instruction_text[:120]}\" {('→ ' + i.reason[:160]) if i.reason else ''}")
+    if kind == "final":
+        add("")
+        add("PILOT ASSESSMENT — what is proven and what is not")
+        for sec, lines in final_status_sections(s).items():
+            add(f"{sec}:")
+            for ln in lines:
+                add(f"   - {ln}")
     add("")
     add("Execution is on the Alpaca PAPER account only. Figures are taken from Alpaca; paper fills do not reproduce real "
         "market impact. No brokerage fees are assumed. Times shown in IST and US Eastern.")
@@ -229,3 +236,43 @@ def deliver_report(s: Session, settings: S.Settings, report_key: str, kind: str,
     else:
         row.status = "not_configured" if resp.startswith("not_configured") else "failed"
     return row
+
+
+def final_status_sections(s: Session) -> dict[str, list[str]]:
+    """Built / tested / deployed / actually executed / unverified / needs improvement — computed from records."""
+    from sqlalchemy import func, select
+
+    from .assessment import measurement
+    from .db import BackupRecord, EvalRun, EmailReport, Fill, Trade
+    m = measurement(s)
+    ev = s.execute(select(EvalRun).order_by(EvalRun.created_at.desc()).limit(1)).scalar_one_or_none()
+    fills = s.execute(select(func.count()).select_from(Fill)).scalar_one()
+    sent = s.execute(select(func.count()).select_from(EmailReport).where(EmailReport.status == "sent")).scalar_one()
+    backups = s.execute(select(func.count()).select_from(BackupRecord).where(BackupRecord.status == "verified")).scalar_one()
+    closed = s.execute(select(func.count()).select_from(Trade).where(Trade.status == "closed")
+                       .where(Trade.entry_qty > 0)).scalar_one()
+    o = m["operational"]
+    return {
+        "Built": ["News ingestion (SEC, wires, Alpaca News, Fed, BLS), evidence-sufficiency loop, rules classifier with "
+                  "optional LLM veto, explainable scoring, independent risk engine, Alpaca paper execution and "
+                  "reconciliation, exits, kill criteria, email reports and commands, dashboards, learning loop, "
+                  "evaluation harness, backups"],
+        "Tested": [f"Evaluation harness: {ev.passed}/{ev.total} cases passed (critical failures {ev.critical_failed})"
+                   if ev else "Evaluation harness: no stored run",
+                   "Unit/integration tests run with pytest against a mock broker before deployment (not on live data)"],
+        "Deployed": [f"Scheduler uptime {o['uptime'].get('pct')}% since activation (heartbeat-based)"],
+        "Actually executed": [f"{fills} Alpaca fill(s); {closed} completed round trip(s); {sent} report(s) delivered; "
+                              f"{o['instructions'] or 'no'} email instruction decision(s); {backups} verified backup(s)"],
+        "Unverified": ["Whether the classifier's direction calls beat chance — too few scored trades to tell"
+                       if m["decision_quality"]["signals_scored"] < 20 else
+                       f"Signal accuracy {m['decision_quality']['signal_accuracy_pct']}% on "
+                       f"{m['decision_quality']['signals_scored']} trades is still a small sample",
+                       "Paper fills do not reproduce real-market slippage or impact",
+                       "Analyst time saved is an estimate from the 2 h/day baseline, not measured"],
+        "Needs improvement": [x for x in [
+            "Feeds that blocked automated access" if o["feed_polls"].get("error") else None,
+            "Undelivered reports" if o["reports"]["failed_or_unconfigured"] else None,
+            "Open escalations remain" if o["open_escalations"] else None,
+            "Round-trip target not reached" if m["financial"]["completed_round_trips"] < 20 else None,
+        ] if x] or ["No outstanding issue recorded"],
+    }

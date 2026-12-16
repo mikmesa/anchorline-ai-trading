@@ -5,6 +5,7 @@
 <div class="card" style="border-left:4px solid var(--acc)"><h2>Why did the system buy{% if t.exit_reason %} and sell{% endif %} {{t.symbol}}?</h2>
 <p class="wrap">{{ t.reasoning }}</p>
 {% if ev %}<p><b>Original evidence:</b> <a href="{{ ev.url }}" target="_blank" rel="noopener noreferrer">{{ ev.headline }}</a><br><span class="small mut">{{ ev.publisher }} · published {{ ev.published_at|both }} · first seen by the system {{ ev.first_seen_at|both }}</span></p>{% endif %}
+{% if ev and ev.evidence_report and ev.evidence_report.checks %}<p class="small"><b>Evidence sufficiency:</b> {{ 'all required checks passed' if ev.evidence_report.sufficient else 'INSUFFICIENT — missing ' ~ ev.evidence_report.missing|join(', ') }} after {{ ev.evidence_report.iterations }} research iteration(s){% if ev.evidence_report.queries %} ({{ ev.evidence_report.queries|join(', ') }}){% endif %}.</p>{% endif %}
 {% if t.exit_reason %}<p><b>Exit:</b> {{ {'stop_loss':'Stop-loss triggered','take_profit':'Take-profit reached','max_holding_period':'Maximum holding period reached (forced exit)','pilot_end':'Pilot-end liquidation','adverse_news':'Credible adverse news on the holding','entry_not_filled':'Entry order not filled — no position'}.get(t.exit_reason, t.exit_reason) }}.</p>{% endif %}
 </div>
 <div class="grid g2" style="margin-top:14px">
@@ -29,8 +30,19 @@
 <h3>Counterarguments</h3><ul class="small">{% for e in ev.counterarguments %}<li>{{e}}</li>{% else %}<li class="mut">None identified</li>{% endfor %}</ul>
 <h3>Score breakdown</h3><table class="small">{% for k,v in ev.score_breakdown.items() if v is mapping %}<tr><td>{{k.replace('_',' ')}}</td><td class="n">{{v.value}}</td><td class="n">× {{ (v.weight*100)|int }}%</td><td class="n">= {{v.contribution}}</td></tr>{% endfor %}<tr><td><b>Total</b></td><td></td><td></td><td class="n"><b>{{ev.score}}</b></td></tr></table>
 {% else %}<div class="empty">External position — not opened by the system.</div>{% endif %}
+{% if ev and ev.evidence_report and ev.evidence_report.checks %}<h3>Evidence-sufficiency checks</h3><table class="small">{% for c in ev.evidence_report.checks %}<tr><td>{% if c.ok %}<span class="pill ok">pass</span>{% elif c.required %}<span class="pill error">fail</span>{% else %}<span class="pill">n/a</span>{% endif %}</td><td>{{c.check}}</td><td class="wrap">{{c.detail}}</td></tr>{% endfor %}</table>{% endif %}
+{% if ev and ev.score_breakdown.learning_adjustment and ev.score_breakdown.learning_adjustment.note %}<h3>Learning applied to this decision</h3><p class="small">{{ ev.score_breakdown.learning_adjustment.note }}</p>{% endif %}
 {% if prop %}<h3>Independent risk checks</h3><table class="small">{% for c in prop.risk_checks %}<tr><td>{% if c.ok %}<span class="pill ok">pass</span>{% else %}<span class="pill error">fail</span>{% endif %}</td><td>{{c.check}}</td><td class="wrap">{{c.detail}}</td></tr>{% endfor %}</table>{% endif %}
 {% if cred %}<h3>Source-learning updates from this trade</h3><ul class="small">{% for c in cred %}<li>{{c.source_id}}: {{c.previous|num(1)}} → {{c.new|num(1)}} — {{c.reason}}</li>{% endfor %}</ul>{% endif %}
 </div></div>
+{% if lrec %}<div class="card" style="margin-top:14px"><h2>What the system learned from this trade</h2><table class="small"><tr><td>Signal</td><td>{{lrec.signal.replace('_',' ')}}</td></tr><tr><td>Source factual accuracy</td><td>{{lrec.source_factual_accuracy}}</td></tr><tr><td>Classification</td><td>{{lrec.classification_accuracy}}</td></tr><tr><td>Direction vs SPY</td><td>{{lrec.directional_accuracy}}</td></tr><tr><td>Trade P&amp;L</td><td>{{lrec.trade_performance}}</td></tr><tr><td>Market (SPY)</td><td>{{lrec.market_condition}}</td></tr><tr><td>Lesson</td><td class="wrap">{{lrec.lesson}}</td></tr></table></div>{% endif %}
+<div class="card" style="margin-top:14px"><h2>Was this explanation clear?</h2>
+{% if request.query_params.get('thanks') %}<p class="pos small">Thank you — recorded.</p>{% endif %}
+<form method="post" action="/api/feedback" class="small"><input type="hidden" name="trade_id" value="{{t.id}}">
+<label><input type="radio" name="understood" value="yes" required> I understand why the system made this decision</label><br>
+<label><input type="radio" name="understood" value="no"> I do not understand it</label><br>
+<label><input type="checkbox" name="verified" value="yes"> I opened the original source and checked the claim</label><br>
+<button type="submit" style="margin-top:6px">Submit</button></form>
+<p class="small mut">{{ fb|length }} response(s) so far: {{ fb|selectattr('understood')|list|length }} understood, {{ fb|selectattr('verified_source')|list|length }} checked the source. This measures whether the explanations work.</p></div>
 {% if related %}<div class="card" style="margin-top:14px"><h2>Other news on {{t.symbol}}</h2><table class="small">{% for r in related %}<tr><td>{{r.published_at|both}}</td><td><a href="{{r.url}}" target="_blank" rel="noopener noreferrer">{{r.headline[:140]}}</a></td><td>{{r.publisher}}</td><td><span class="pill {{r.sentiment}}">{{r.sentiment}}</span></td></tr>{% endfor %}</table></div>{% endif %}
 {% endblock %}

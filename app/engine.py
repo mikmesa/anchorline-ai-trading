@@ -6,19 +6,25 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+import httpx
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from . import settings as S
 from .broker import Broker, BrokerError, scrub, startup_safety_check
 from .classifier import Classification, classify_llm, classify_rules, combine
-from .costs import record_llm_usage
+from .costs import llm_spend_today, record_llm_usage
 from .db import (Fill, NewsEvent, NewsSource, Order, PortfolioSnapshot, SourcePoll, Trade, TradeProposal, as_utc,
                  audit, health, kv_get, kv_set, mark_success, parse_ts, session_scope, utcnow)
-from .learning import apply_learning
+from .decision import analysis_gate, score_and_gate
+from .evidence import (MAX_RESEARCH_ITERATIONS, MAX_SOURCE_QUERIES, RESEARCH_TIME_BUDGET_SECONDS,
+                       URL_CHECK_TIMEOUT_SECONDS, EvidenceInput, assess, researchable)
+from .learning import apply_learning, retrieve_adjustment
+from .safety_state import entry_block_reasons, evaluate_kill_criteria, integrity_ok, orders_allowed, raise_escalation, set_kill
 from .market_calendar import NY, TradingCalendar, exit_deadline
 from .news_sources import SOURCE_REGISTRY, NewsFetcher, dedupe_key
 from .risk import AccountState, MarketState, QuoteState, SystemFlags, evaluate_entry, exit_signal
@@ -45,6 +51,7 @@ class Engine:
         self._cal_at: datetime | None = None
         self._adv_cache: dict[tuple[str, date], float] = {}
         self._sector_cache: dict[str, str | None] = {}
+        self._url_cache: dict[str, tuple[int | None, str | None]] = {}
         self.trade_lock = threading.Lock()
 
     # ------------------------------------------------------------------ setup
@@ -63,6 +70,9 @@ class Engine:
                 audit(s, "system", "activation", {"note": "First activation of the system; no activity before this "
                                                   "timestamp is claimed."})
             health(s, "paper_safety", "ok" if result.ok else "error", result.reason)
+            ok_db, why_db = integrity_ok()
+            set_kill(s, "database_corruption", not ok_db, f"Integrity check: {why_db}")
+            set_kill(s, "wrong_environment", not result.ok, result.reason if not result.ok else "Paper safety check passing")
             audit(s, "system", "startup_safety_check", {"ok": result.ok, "checks": result.checks})
         return eng
 
@@ -165,40 +175,23 @@ class Engine:
                     exhibit_budget -= 1
                 c = classify_rules(ev.headline, ev.summary, extra, sec_items)
                 if self.settings.llm_enabled and ev.ticker and c.sentiment != "neutral" and not c.noise_reason \
-                        and age_min <= cfg.max_event_age_minutes:
+                        and age_min <= cfg.max_event_age_minutes and llm_spend_today(s) < self.settings.llm_daily_budget_usd:
                     llm = classify_llm(self.settings.anthropic_api_key, self.settings.llm_model, ev.ticker,
                                        ev.headline, f"{ev.summary} {extra}")
                     c = combine(c, llm)
                     if c.llm_usage:
                         record_llm_usage(s, self.settings, c.llm_usage)
                 self._apply_classification(ev, c, extra)
-                reason = None
+                status, reason = analysis_gate(c, source_type=stype, source_credibility=ev.source_credibility,
+                                               ticker=ev.ticker, tickers_mentioned=ev.tickers_mentioned or [],
+                                               age_min=age_min, cfg=cfg)
                 if stype == "macro":
                     ev.category = "macroeconomic"
-                    reason = "Macro announcement recorded as context; no single-stock mapping and ETFs are not permitted"
-                elif c.noise_reason:
-                    reason = c.noise_reason
-                elif not ev.ticker:
-                    reason = ("No single unambiguous ticker resolved" if ev.tickers_mentioned
-                              else "No ticker identified")
-                elif stype == "unverified":
-                    reason = "Unverified source cannot independently trigger a trade"
-                elif ev.source_credibility < cfg.min_source_credibility:
-                    reason = f"Source credibility {ev.source_credibility:.0f} below minimum {cfg.min_source_credibility:.0f}"
-                elif c.sentiment == "neutral":
-                    reason = "No clear directional interpretation (neutral/unclear)"
-                elif age_min > cfg.max_event_age_minutes:
-                    reason = f"Stale: published {age_min:.0f} min ago (max {cfg.max_event_age_minutes})"
-                elif age_min < -5:
-                    reason = "Publication timestamp is in the future — untrusted"
-                elif c.sentiment == "bearish":
-                    reason = "Bearish event: long-only strategy does not open positions (used as an exit signal for holdings)"
+                ev.status, ev.rejection_reason = status, reason
                 if reason:
-                    ev.status, ev.rejection_reason, ev.actionable = ("rejected", reason, False)
-                    if c.sentiment == "bearish" and ev.ticker:
-                        ev.status = "bearish_signal"
-                else:
-                    ev.status = "analysed"
+                    ev.actionable = False
+                if c.noise_reason or not ev.ticker:
+                    ev.quality_flags = (["noise"] if c.noise_reason else []) + ([] if ev.ticker else ["missing_ticker"])
                 n += 1
         return n
 
@@ -290,6 +283,7 @@ class Engine:
                 if issue:
                     f.reconciliation_ok = False
                     f.reasons.append(f"Reconciliation: {issue}")
+                f.reasons.extend(r for r in entry_block_reasons(s) if "reconciliation_mismatch" not in r)
         except Exception:  # noqa: BLE001
             f.db_ok = False
         today = datetime.now(NY).date()
@@ -350,7 +344,34 @@ class Engine:
             primary = True
         return corroboration_score(primary, len(types)), [], list(dict.fromkeys(srcs))
 
+    def _check_url(self, url: str | None) -> tuple[int | None, str | None]:
+        if not url:
+            return None, "no url"
+        if url in self._url_cache:
+            return self._url_cache[url]
+        try:
+            r = httpx.head(url, timeout=URL_CHECK_TIMEOUT_SECONDS, follow_redirects=True,
+                           headers={"User-Agent": self.settings.sec_user_agent})
+            if r.status_code in (405, 400):
+                with httpx.stream("GET", url, timeout=URL_CHECK_TIMEOUT_SECONDS, follow_redirects=True,
+                                  headers={"User-Agent": self.settings.sec_user_agent}) as g:
+                    res = (g.status_code, None)
+            else:
+                res = (r.status_code, None)
+        except httpx.HTTPError as e:
+            res = (None, type(e).__name__)
+        self._url_cache[url] = res
+        return res
+
+    def _evidence_context(self, s: Session, ev: NewsEvent) -> dict:
+        corr, contradictions, corr_sources = self._corroboration(s, ev)
+        src = s.get(NewsSource, ev.source_id)
+        return {"corr": corr, "contradictions": contradictions, "corr_sources": corr_sources,
+                "source_type": src.source_type if src else "unverified",
+                "primary": corr >= 100}
+
     def _evaluate_one(self, eid: str, cfg: PilotConfig, market: MarketState, flags: SystemFlags) -> str | None:
+        started = time.monotonic()
         with session_scope() as s:
             ev = s.get(NewsEvent, eid)
             if ev is None or ev.status != "analysed":
@@ -360,7 +381,12 @@ class Engine:
                 ev.status, ev.rejection_reason = "rejected", f"Became stale before evaluation ({age_min:.0f} min)"
                 return None
             symbol = ev.ticker.upper()
-        # Network phase — no database session is held open while calling Alpaca.
+            snap_ev = {k: getattr(ev, k) for k in ("headline", "publisher", "url", "published_at", "tickers_mentioned",
+                                                   "summary", "company_name", "source_credibility", "duplicate_of",
+                                                   "sentiment", "counterarguments", "category", "source_id")}
+            ctx = self._evidence_context(s, ev)
+        # ---- Research loop (network phase; no DB session held open) -------------------------------
+        queries: list[str] = []
         try:
             asset = self.broker.get_asset(symbol)
             quote, snap = self.quote_state(symbol)
@@ -373,67 +399,100 @@ class Engine:
                 ev.status, ev.rejection_reason = "rejected", scrub(f"Market/account data unavailable: {e}", self.settings)[:300]
                 health(s, "market_data", "degraded", ev.rejection_reason)
             return None
+        queries.append(f"alpaca:asset+snapshot:{symbol}")
+        url_status, url_err = self._check_url(snap_ev["url"])
+        queries.append("link_check")
+        company_name = snap_ev["company_name"]
+        iteration = 1
+        while True:
+            report = assess(EvidenceInput(
+                headline=snap_ev["headline"], publisher=snap_ev["publisher"], url=snap_ev["url"],
+                published_at=as_utc(snap_ev["published_at"]), now=utcnow(), ticker=symbol,
+                tickers_mentioned=snap_ev["tickers_mentioned"] or [symbol], text=snap_ev["summary"] or "",
+                company_name=company_name, asset=asset, source_type=ctx["source_type"],
+                source_credibility=snap_ev["source_credibility"], min_source_credibility=cfg.min_source_credibility,
+                max_event_age_minutes=cfg.max_event_age_minutes, duplicate_of=snap_ev["duplicate_of"],
+                sentiment=snap_ev["sentiment"], counterarguments=snap_ev["counterarguments"] or [],
+                contradicting_items=ctx["contradictions"], url_http_status=url_status, url_error=url_err,
+                has_quote=bool(quote and quote.bid > 0 and quote.ask > 0),
+                has_liquidity=bool(quote and quote.avg_dollar_volume > 0), primary_confirmed=ctx["primary"],
+                iterations=iteration, queries=queries))
+            gaps = researchable(report.missing)
+            if (report.sufficient or not gaps or iteration >= MAX_RESEARCH_ITERATIONS
+                    or len(queries) >= MAX_SOURCE_QUERIES + 2
+                    or time.monotonic() - started > RESEARCH_TIME_BUDGET_SECONDS):
+                break
+            iteration += 1
+            # Seek additional information for the specific gaps; never fill gaps with assumptions.
+            if "identity_confirmed" in gaps:
+                try:
+                    rev = {t: name for t, name in self.fetcher.cik_map().values()}
+                    if symbol in rev:
+                        company_name = rev[symbol]
+                    queries.append("sec:company_tickers")
+                except Exception:  # noqa: BLE001
+                    queries.append("sec:company_tickers(failed)")
+                try:
+                    more = self.broker.get_news(after=utcnow() - timedelta(hours=24), limit=20, symbols=[symbol])
+                    queries.append(f"alpaca:news:{symbol}")
+                    self._store_items(self.fetcher.alpaca_items(more))
+                    with session_scope() as s:
+                        ctx = self._evidence_context(s, s.get(NewsEvent, eid))
+                except Exception:  # noqa: BLE001
+                    queries.append(f"alpaca:news:{symbol}(failed)")
+            if "url_reachable" in gaps and url_err:
+                self._url_cache.pop(snap_ev["url"], None)
+                url_status, url_err = self._check_url(snap_ev["url"])
+                queries.append("link_recheck")
+            if "market_data" in gaps:
+                try:
+                    self._adv_cache.pop((symbol, datetime.now(NY).date()), None)
+                    quote, snap = self.quote_state(symbol)
+                    queries.append(f"alpaca:snapshot_retry:{symbol}")
+                except BrokerError:
+                    queries.append(f"alpaca:snapshot_retry:{symbol}(failed)")
+
         with session_scope() as s:
             ev = s.get(NewsEvent, eid)
             if ev is None or ev.status != "analysed":
                 return None
             if asset and not ev.company_name:
-                ev.company_name = asset.get("name")
+                ev.company_name = company_name or asset.get("name")
             if asset:
                 ev.exchange = asset.get("exchange")
-
+            ev.evidence_report = report.as_dict()
+            ev.quality_flags = report.quality_flags
             mat = float(ev.score_breakdown.get("materiality", 0))
             clar = float(ev.score_breakdown.get("clarity", 0))
-            corr, contradictions, corr_sources = self._corroboration(s, ev)
-            spread = 0.0
-            if quote and quote.bid > 0 and quote.ask > 0:
-                spread = (quote.ask - quote.bid) / ((quote.ask + quote.bid) / 2) * 100
-            liq = liquidity_score(quote.avg_dollar_volume if quote else 0, cfg.min_avg_dollar_volume, spread, cfg.max_spread_pct)
-            total, breakdown = total_score({
-                "source_reliability": ev.source_credibility, "event_materiality": mat, "directional_clarity": clar,
-                "news_freshness": freshness_score(age_min, cfg.max_event_age_minutes), "market_liquidity": liq,
-                "independent_corroboration": max(corr, 0)})
-            ev.score, ev.score_breakdown = total, {**breakdown, "materiality": mat, "clarity": clar}
-
-            # Priced-in / market-disagreement assessment
-            move = None
-            reasons: list[str] = []
-            if quote and quote.prev_close and quote.bid > 0:
-                mid = (quote.bid + quote.ask) / 2
-                move = (mid - quote.prev_close) / quote.prev_close * 100
-                if move >= cfg.max_priced_in_move_pct:
-                    ev.priced_in = f"Likely priced in: already {move:+.1f}% vs prior close"
-                    reasons.append(ev.priced_in + f" (limit {cfg.max_priced_in_move_pct}%)")
-                elif move <= -cfg.max_adverse_move_pct:
-                    ev.priced_in = f"Market reaction contradicts bullish reading ({move:+.1f}%)"
-                    reasons.append(ev.priced_in)
-                else:
-                    ev.priced_in = f"Partially reflected: {move:+.1f}% vs prior close"
-            if contradictions:
-                ev.counterarguments = (ev.counterarguments or []) + contradictions
-                reasons.append("Material contradictory information: " + contradictions[0])
-            if any("Contradictory" in c or "disagreed" in c for c in (ev.counterarguments or [])):
-                reasons.append("Contradictory evidence in analysis")
-            if total < cfg.min_trade_score:
-                reasons.append(f"Score {total:.1f} below threshold {cfg.min_trade_score}")
-            if ev.source_credibility < cfg.min_source_credibility:
-                reasons.append(f"Source credibility {ev.source_credibility:.0f} below {cfg.min_source_credibility}")
-            if ev.confidence < cfg.min_confidence:
-                reasons.append(f"Confidence {ev.confidence:.0f} below {cfg.min_confidence}")
-            if clar < 60:
-                reasons.append(f"Directional clarity {clar:.0f} below 60")
-
+            adj, adj_note = retrieve_adjustment(s, ev.category, ev.source_id)
+            g = score_and_gate(source_credibility=ev.source_credibility, materiality=mat, clarity=clar,
+                               confidence=ev.confidence, counterarguments=ev.counterarguments or [], age_min=age_min,
+                               quote=quote, corroboration=ctx["corr"], contradictions=ctx["contradictions"], cfg=cfg,
+                               learning_adjustment=adj, learning_note=adj_note)
+            ev.score, ev.score_breakdown, ev.priced_in = g.total, g.breakdown, g.priced_in
+            if ctx["contradictions"]:
+                ev.counterarguments = (ev.counterarguments or []) + ctx["contradictions"]
+            reasons = list(g.reasons)
+            if not report.sufficient:
+                reasons.insert(0, "Insufficient evidence after research — missing: " + ", ".join(report.missing))
+                if g.eligible:
+                    raise_escalation(s, "insufficient_evidence", "medium",
+                                     f"{symbol}: otherwise-qualifying event (score {g.total:.1f}) rejected; missing "
+                                     + ", ".join(report.missing), "news_event", ev.id)
             open_syms = set(s.execute(select(Trade.symbol).where(Trade.status.in_(["pending_entry", "open", "exit_pending"]))).scalars())
             decision = evaluate_entry(symbol=symbol, cfg=cfg, acct=acct, market=market, quote=quote, asset=asset,
                                       flags=flags, open_trade_symbols=open_syms, open_position_count=len(open_syms),
                                       sector=sector)
-            reasoning = (f"{ev.publisher} reported: \"{ev.headline}\" (published {as_utc(ev.published_at):%Y-%m-%d %H:%M} UTC). "
-                         f"Classified as {ev.category.replace('_', ' ')} / {ev.sentiment} with confidence {ev.confidence:.0f}. "
-                         f"Evidence: {'; '.join(ev.evidence[:3])}. Score {total:.1f}/100 (threshold {cfg.min_trade_score}). "
-                         f"Source credibility {ev.source_credibility:.0f}. Price context: {ev.priced_in}.")
+            reasoning = (f"{ev.publisher} reported: \"{ev.headline}\" (published {as_utc(ev.published_at):%Y-%m-%d %H:%M} UTC, "
+                         f"before this decision). Classified as {ev.category.replace('_', ' ')} / {ev.sentiment} with "
+                         f"confidence {ev.confidence:.0f}. Evidence: {'; '.join(ev.evidence[:3])}. Evidence sufficiency: "
+                         f"{'all required checks passed' if report.sufficient else 'INSUFFICIENT'} after {report.iterations} "
+                         f"research iteration(s). Score {g.total:.1f}/100 (threshold {cfg.min_trade_score}). Source "
+                         f"credibility {ev.source_credibility:.0f}. Price context: {g.priced_in}."
+                         + (f" Learning applied: {adj_note}." if adj_note else ""))
             all_reasons = reasons + decision.rejections
             approved = not all_reasons
-            prop = TradeProposal(event_id=ev.id, symbol=symbol, score=total, qty=decision.qty, limit_price=decision.limit_price,
+            prop = TradeProposal(event_id=ev.id, symbol=symbol, score=g.total, qty=decision.qty, limit_price=decision.limit_price,
                                  notional=decision.notional, decision="approved" if approved else "rejected",
                                  risk_checks=decision.checks, rejection_reasons=all_reasons, reasoning=reasoning,
                                  config_snapshot=cfg.model_dump())
@@ -446,9 +505,9 @@ class Engine:
                       "proposal", prop.id)
                 return None
             trade = Trade(symbol=symbol, event_id=ev.id, proposal_id=prop.id, status="pending_entry",
-                          source_ids=list(dict.fromkeys([ev.source_id] + corr_sources)),
+                          source_ids=list(dict.fromkeys([ev.source_id] + ctx["corr_sources"])),
                           source_credibility_at_entry=ev.source_credibility, event_category=ev.category,
-                          confidence_at_entry=ev.confidence, score_at_entry=total, reasoning=reasoning,
+                          confidence_at_entry=ev.confidence, score_at_entry=g.total, reasoning=reasoning,
                           requested_qty=decision.qty, benchmark_entry=bench,
                           exit_policy={"stop_loss_pct": cfg.stop_loss_pct, "take_profit_pct": cfg.take_profit_pct,
                                        "max_holding_sessions": cfg.max_holding_sessions,
@@ -459,7 +518,7 @@ class Engine:
             prop.trade_id = trade.id
             ev.trade_id, ev.status = trade.id, "traded"
             audit(s, "engine", "proposal_approved", {"symbol": symbol, "qty": decision.qty, "limit": decision.limit_price,
-                                                     "score": total}, "ok", "trade", trade.id)
+                                                     "score": g.total}, "ok", "trade", trade.id)
             tid = trade.id
         self.submit_order(tid, purpose="entry", side="buy", qty=decision.qty, order_type="limit",
                           limit_price=decision.limit_price)
@@ -766,6 +825,12 @@ class Engine:
                                                                    "current_price", "unrealized_pl", "unrealized_plpc",
                                                                    "lastday_price")} for p in pos])
             mark_success(s, "alpaca_sync")
+            try:
+                from .assessment import capture_baseline
+                n_open = len(self.broker.list_orders("open")) if not kv_get(s, "baseline") else 0
+                capture_baseline(s, acct, pos, n_open)
+            except BrokerError:
+                pass
         return acct
 
     # ---------------------------------------------------------------- cycle
@@ -777,7 +842,21 @@ class Engine:
         out["orders"] = self.reconcile_orders()
         out["fills"] = self.sync_fills()
         out["positions"] = self.reconcile_positions()
-        out["exits"] = self.manage_exits()
+        try:
+            acct = self.broker.get_account()
+            pos = self.broker.get_positions()
+            is_open = bool(self.broker.get_clock().get("is_open"))
+        except BrokerError as e:
+            acct, pos, is_open = None, [], False
+            with session_scope() as s:
+                health(s, "alpaca", "error", scrub(f"Account/positions unavailable: {e}", self.settings))
+        out["kill_state"] = evaluate_kill_criteria(self, acct, pos, is_open)
+        with session_scope() as s:
+            allowed = orders_allowed(s)
+        if not allowed:
+            out["halted"] = "shutdown-level kill criterion active: no orders placed"
+            return out
+        out["exits"] = self.manage_exits()      # risk-reducing exits continue under pause_entries
         out["entries"] = self.evaluate_candidates()
         with session_scope() as s:
             mark_success(s, "trading_cycle")

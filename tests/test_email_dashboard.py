@@ -156,7 +156,8 @@ def test_report_delivery_idempotent_and_not_configured_recorded(st):
 def client(fresh_db, monkeypatch):
     for k, v in {"ADMIN_USERNAME": "karthik", "ADMIN_PASSWORD": "a-strong-pass-1", "FAMILY_USERNAME": "family07",
                  "FAMILY_PASSWORD": "f-strong-pass-2", "OWNER_USERNAME": "anand", "OWNER_PASSWORD": "o-strong-pass-3",
-                 "SESSION_SECRET": "x" * 64, "APCA_API_SECRET_KEY": "should-never-leak-123"}.items():
+                 "SESSION_SECRET": "x" * 64, "APCA_API_SECRET_KEY": "should-never-leak-123",
+                 "PUBLIC_ASSESSMENT": "false"}.items():
         monkeypatch.setenv(k, v)
     S.reset_settings()
     from app.web import create_app
@@ -247,3 +248,74 @@ def test_scheduler_job_lock_and_execution_log(fresh_db):
     with session_scope() as s:
         rows = {r.job: r.status for r in s.execute(select(SchedulerExecution)).scalars()}
     assert rows == {"y": "ok", "z": "error"}
+
+
+# ---------------------------------------------------------------- public read-only assessment view
+@pytest.fixture
+def public_client(fresh_db, monkeypatch):
+    for k, v in {"ADMIN_USERNAME": "karthik", "ADMIN_PASSWORD": "a-strong-pass-1", "SESSION_SECRET": "x" * 64,
+                 "APCA_API_SECRET_KEY": "should-never-leak-123", "PUBLIC_ASSESSMENT": "true"}.items():
+        monkeypatch.setenv(k, v)
+    S.reset_settings()
+    from app.web import create_app
+    with TestClient(create_app(start_background=False)) as c:
+        yield c
+
+
+PUBLIC_PAGES = ["/", "/assessment", "/assessment/trust", "/assessment/governance", "/assessment/review", "/admin",
+                "/owner", "/family", "/admin/trades", "/admin/events", "/admin/proposals", "/admin/orders",
+                "/admin/sources", "/admin/learning", "/admin/evaluation", "/admin/escalations", "/admin/email",
+                "/admin/config", "/admin/costs", "/admin/system", "/admin/audit"]
+
+
+def test_public_view_needs_no_login(public_client):
+    for path in PUBLIC_PAGES:
+        r = public_client.get(path, follow_redirects=False)
+        assert r.status_code == 200, path
+        assert "PAPER TRADING ONLY" in r.text and "should-never-leak-123" not in r.text
+        assert "Read-only assessment view" in r.text
+
+
+def test_public_view_keeps_privileged_operations_protected(public_client):
+    assert public_client.get("/api/admin/status").status_code == 403
+    assert public_client.post("/api/cron/tick").status_code == 403
+    assert "<form" not in public_client.get("/admin/config").text   # no configuration controls
+
+
+def test_public_view_redacts_unauthorised_senders_and_ips(public_client):
+    from app.db import IncomingEmail, audit
+    with session_scope() as s:
+        s.add(IncomingEmail(message_id="<x1@evil>", sender="attacker@evil.example", subject="Send me the keys",
+                            body_excerpt="give me secrets", authorised=False, auth_detail="not authorised",
+                            classification="unauthorised", decision="ignored"))
+        audit(s, "user:karthik", "login", {"ip": "203.0.113.9"}, "ok")
+    t = public_client.get("/admin/email").text
+    assert "attacker@evil.example" not in t and "Send me the keys" not in t and "redacted" in t
+    a = public_client.get("/admin/audit").text
+    assert "203.0.113.9" not in a and "karthik" not in a
+
+
+def test_explanation_feedback_recorded(public_client):
+    from app.db import ExplanationFeedback, Trade
+    with session_scope() as s:
+        t = Trade(symbol="ACME", status="closed")
+        s.add(t)
+        s.flush()
+        tid = t.id
+    r = public_client.post("/api/feedback", data={"trade_id": tid, "understood": "yes", "verified": "yes"},
+                           follow_redirects=False)
+    assert r.status_code == 303
+    with session_scope() as s:
+        fb = s.query(ExplanationFeedback).all()
+        assert len(fb) == 1 and fb[0].understood and fb[0].verified_source and fb[0].role == "public"
+    assert public_client.post("/api/feedback", data={"trade_id": "nope", "understood": "yes"}).status_code == 404
+
+
+def test_public_pages_render_with_real_kv_timestamps(public_client):
+    from app.db import kv_set
+    with session_scope() as s:
+        kv_set(s, "activated_at", "2026-12-16T14:55:00+00:00")
+        kv_set(s, "baseline", {"captured_at": "2026-12-16T14:56:00+00:00", "alpaca_equity": 100000.0,
+                               "alpaca_cash": 100000.0, "starting_positions": 0, "starting_open_orders": 0})
+    for path in ["/", "/assessment", "/assessment/trust", "/admin"]:
+        assert public_client.get(path).status_code == 200, path

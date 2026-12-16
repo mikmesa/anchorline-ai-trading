@@ -66,6 +66,7 @@ class Settings:
     anthropic_api_key: str = field(default_factory=lambda: _env("ANTHROPIC_API_KEY"), repr=False)
     llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", "claude-haiku-5-5"))
     llm_input_usd_per_mtok: float = field(default_factory=lambda: float(_env("LLM_INPUT_USD_PER_MTOK", "1.0")))
+    llm_daily_budget_usd: float = field(default_factory=lambda: float(_env("LLM_DAILY_BUDGET_USD", "2.0")))
     llm_output_usd_per_mtok: float = field(default_factory=lambda: float(_env("LLM_OUTPUT_USD_PER_MTOK", "5.0")))
 
     sec_user_agent: str = field(default_factory=lambda: _env("SEC_USER_AGENT", "Anchorline Capital paper-trading research"))
@@ -76,6 +77,8 @@ class Settings:
 
     scheduler_enabled: bool = field(default_factory=lambda: _env("SCHEDULER_ENABLED", "true").lower() == "true")
     public_url: str = field(default_factory=lambda: _env("PUBLIC_URL"))
+    # Read-only, redacted assessment view without login (course requirement). Privileged operations stay protected.
+    public_assessment: bool = field(default_factory=lambda: _env("PUBLIC_ASSESSMENT", "true").lower() == "true")
     cron_secret: str = field(default_factory=lambda: _env("CRON_SECRET"), repr=False)
 
     @property

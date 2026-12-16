@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Protocol
@@ -68,7 +69,7 @@ class Broker(Protocol):
     def get_portfolio_history(self, period: str = "1W", timeframe: str = "15Min") -> dict: ...
     def get_snapshot(self, symbol: str) -> dict | None: ...
     def get_daily_bars(self, symbol: str, days: int = 30) -> list[dict]: ...
-    def get_news(self, after: datetime | None = None, limit: int = 50) -> list[dict]: ...
+    def get_news(self, after: datetime | None = None, limit: int = 50, symbols: list[str] | None = None) -> list[dict]: ...
 
 
 class AlpacaPaperBroker:
@@ -86,12 +87,28 @@ class AlpacaPaperBroker:
 
     # -- low level -----------------------------------------------------------
     def _req(self, client: httpx.Client, method: str, path: str, **kw: Any) -> Any:
-        try:
-            r = client.request(method, path, **kw)
-        except httpx.TimeoutException as e:
-            raise BrokerError(f"timeout calling {method} {path}", None) from e
-        except httpx.HTTPError as e:
-            raise BrokerError(scrub(f"network error calling {method} {path}: {e}", self.settings)) from e
+        # Bounded retries with backoff for idempotent GETs only. Order POST/DELETE are never retried blindly.
+        attempts = 3 if method == "GET" else 1
+        for i in range(attempts):
+            try:
+                r = client.request(method, path, **kw)
+            except httpx.TimeoutException as e:
+                if i + 1 < attempts:
+                    time.sleep(0.5 * (2 ** i))
+                    continue
+                raise BrokerError(f"timeout calling {method} {path}", None) from e
+            except httpx.HTTPError as e:
+                if i + 1 < attempts:
+                    time.sleep(0.5 * (2 ** i))
+                    continue
+                raise BrokerError(scrub(f"network error calling {method} {path}: {e}", self.settings)) from e
+            if r.status_code in (429, 500, 502, 503, 504) and i + 1 < attempts:
+                time.sleep(float(r.headers.get("Retry-After", 0.5 * (2 ** i))) if r.headers.get("Retry-After", "").isdigit()
+                           else 0.5 * (2 ** i))
+                continue
+            break
+        if r.status_code in (401, 403):
+            raise BrokerError(f"{method} {path} -> HTTP {r.status_code}: API key rejected or not permitted", r.status_code)
         if r.status_code == 404:
             return None
         if r.status_code >= 400:
@@ -168,8 +185,10 @@ class AlpacaPaperBroker:
                 continue
         return []
 
-    def get_news(self, after: datetime | None = None, limit: int = 50) -> list[dict]:
+    def get_news(self, after: datetime | None = None, limit: int = 50, symbols: list[str] | None = None) -> list[dict]:
         params: dict[str, Any] = {"limit": limit, "sort": "desc", "include_content": "false"}
+        if symbols:
+            params["symbols"] = ",".join(symbols)
         if after:
             params["start"] = after.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         data = self._req(self._d, "GET", "/v1beta1/news", params=params)
