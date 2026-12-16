@@ -558,7 +558,15 @@ def create_app(start_background: bool = True) -> FastAPI:
         """Runs every due job. Vercel Cron calls this with 'Authorization: Bearer <CRON_SECRET>'; any external
         scheduler can use the same header or 'x-cron-secret'. Without the secret it is refused."""
         if not _cron_authorised(request):
+            auth = request.headers.get("authorization", "")
+            why = ("CRON_SECRET not set on server" if not settings.cron_secret else
+                   "no Authorization header" if not auth and not request.headers.get("x-cron-secret") else
+                   "Authorization header does not start with 'Bearer '" if auth and not auth.lower().startswith("bearer ") else
+                   "secret does not match")
+            logging.getLogger("anchorline.cron").warning("cron tick refused: %s (ua=%s)", why,
+                                                          request.headers.get("user-agent", "")[:60])
             raise HTTPException(403, "forbidden")
+        logging.getLogger("anchorline.cron").warning("cron tick accepted (ua=%s)", request.headers.get("user-agent", "")[:60])
         rt = _runtime()
         return {"ran": rt.run_due(settings.tick_budget_seconds), "mode": "serverless" if settings.serverless else "server"}
 
