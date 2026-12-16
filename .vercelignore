@@ -1,0 +1,13 @@
+.venv
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+data/
+tests/
+docs/
+__pycache__/
+.pytest_cache/
+Dockerfile
+render.yaml

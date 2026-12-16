@@ -466,6 +466,8 @@ def init_db(url: str | None = None):
             os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     if url.startswith("postgres://"):
         url = url.replace("postgres://", "postgresql://", 1)
+    if url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+psycopg://", 1)   # psycopg 3 driver (Neon/managed Postgres)
     kwargs: dict[str, Any] = {"future": True, "pool_pre_ping": True}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}

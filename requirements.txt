@@ -9,3 +9,4 @@ itsdangerous==2.2.0
 python-multipart==0.0.34
 feedparser==6.0.14
 pytest==9.2.0
+psycopg[binary]==3.3.10

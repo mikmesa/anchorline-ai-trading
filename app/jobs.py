@@ -226,6 +226,45 @@ class Runtime:
             run_job("startup_reconcile", lambda: {"orders": self.engine.reconcile_orders(),
                                                   "positions": self.engine.reconcile_positions()})
 
+    def job_table(self) -> list[tuple[str, object, int, int]]:
+        """(name, function, interval seconds, first-run delay). Order = priority when run from a cron tick:
+        safety-relevant work (exits, reconciliation) first, then reporting and instructions, then research."""
+        return [
+            ("heartbeat", self.job_heartbeat, 60, 1),
+            ("trading_cycle", self.job_trading_cycle, 60, 60),
+            ("reports", self.job_reports, 60, 50),
+            ("email_poll", self.job_email_poll, 60, 20),
+            ("analyse_events", self.job_analyse, 60, 40),
+            ("news_alpaca", lambda: self.job_news(["alpaca_news"]), 120, 5),
+            ("news_filings_wires", lambda: self.job_news(["sec_8k", "globenewswire", "prnewswire", "businesswire"]), 300, 15),
+            ("news_macro", lambda: self.job_news(["federal_reserve", "bls"]), 1800, 30),
+            ("snapshot_costs_health", self.job_snapshot, 300, 10),
+            ("end_of_day", self.job_eod, 600, 90),
+            ("backup", self.job_backup, 6 * 3600, 120),
+            ("daily_review", self.job_daily_review, 3600, 150),
+            ("evaluation", self.job_evaluation, 24 * 3600, 0),
+        ]
+
+    def run_due(self, budget_s: float = 40.0) -> dict:
+        """Serverless scheduling: run every job whose interval has elapsed, within a time budget.
+        Jobs that do not fit are deferred to the next tick (never dropped silently: reported in the result)."""
+        import time as _t
+        from sqlalchemy import func, select
+        started, out = _t.monotonic(), {}
+        now = utcnow()
+        for name, fn, every, _delay in self.job_table():
+            with session_scope() as s:
+                last = s.execute(select(func.max(SchedulerExecution.started_at))
+                                 .where(SchedulerExecution.job == name)).scalar_one_or_none()
+            if last is not None and (now - as_utc(last)).total_seconds() < every - 15:
+                continue
+            if _t.monotonic() - started > budget_s:
+                out[name] = "deferred to next tick (time budget)"
+                continue
+            res = run_job(name, fn)
+            out[name] = str(res)[:200]
+        return out
+
     def start(self):
         self.scheduler = BackgroundScheduler(timezone="UTC", job_defaults={"coalesce": True, "max_instances": 1,
                                                                           "misfire_grace_time": 120})
@@ -233,18 +272,9 @@ class Runtime:
         def add(name, fn, seconds, delay):
             sch.add_job(lambda: run_job(name, fn), "interval", seconds=seconds, id=name,
                         next_run_time=now + timedelta(seconds=delay))
-        add("heartbeat", self.job_heartbeat, 60, 1)
-        add("news_alpaca", lambda: self.job_news(["alpaca_news"]), 120, 5)
-        add("news_filings_wires", lambda: self.job_news(["sec_8k", "globenewswire", "prnewswire", "businesswire"]), 300, 15)
-        add("news_macro", lambda: self.job_news(["federal_reserve", "bls"]), 1800, 30)
-        add("analyse_events", self.job_analyse, 60, 40)
-        add("trading_cycle", self.job_trading_cycle, 60, 60)
-        add("email_poll", self.job_email_poll, 60, 20)
-        add("reports", self.job_reports, 60, 50)
-        add("snapshot_costs_health", self.job_snapshot, 300, 10)
-        add("end_of_day", self.job_eod, 600, 90)
-        add("backup", self.job_backup, 6 * 3600, 120)
-        add("daily_review", self.job_daily_review, 3600, 150)
+        for name, fn, every, delay in self.job_table():
+            if name != "evaluation":          # runs at startup via recover()
+                add(name, fn, every, delay)
         sch.start()
         with session_scope() as s:
             kv_set(s, "scheduler_started_at", utcnow().isoformat())

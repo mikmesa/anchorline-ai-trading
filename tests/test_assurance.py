@@ -256,3 +256,25 @@ def test_recheck_never_enables_live_endpoint_or_non_paper_account(fresh_db, monk
     live.account["account_number"] = "123456789"
     eng2._last_safety_retry = None
     assert eng2.recheck_safety(lambda st: live)["ok"] is False and eng2.broker is None
+
+
+# ---------------------------------------------------------------- serverless cron tick
+def test_cron_tick_requires_secret_and_runs_due_jobs_once(fresh_db, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import settings as S
+    for k, v in {"SERVERLESS": "true", "CRON_SECRET": "tick-secret-123", "SESSION_SECRET": "x" * 32}.items():
+        monkeypatch.setenv(k, v)
+    S.reset_settings()
+    from app import web
+    web.RUNTIME.update(engine=None, runtime=None)
+    from app.jobs import Runtime
+    monkeypatch.setattr(Runtime, "job_table", lambda self: [("heartbeat", self.job_heartbeat, 60, 0)])
+    with TestClient(web.create_app()) as c:
+        assert c.get("/api/cron/tick").status_code == 403
+        assert c.get("/api/cron/tick", headers={"Authorization": "Bearer wrong"}).status_code == 403
+        r = c.get("/api/cron/tick", headers={"Authorization": "Bearer tick-secret-123"})
+        assert r.status_code == 200 and "heartbeat" in r.json()["ran"]
+        assert c.get("/api/cron/tick", headers={"x-cron-secret": "tick-secret-123"}).json()["ran"] == {}
+        assert c.get("/health").json()["scheduler_mode"] == "cron tick every minute"
+    web.RUNTIME.update(engine=None, runtime=None)

@@ -343,7 +343,10 @@ class Engine:
         with session_scope() as s:
             ids = s.execute(select(NewsEvent.id).where(NewsEvent.status == "analysed")
                             .order_by(NewsEvent.published_at.desc()).limit(25)).scalars().all()
+        deadline = time.monotonic() + 150   # keep one tick well inside serverless time limits
         for eid in ids:
+            if time.monotonic() > deadline:
+                break   # remaining candidates are evaluated on the next cycle (still subject to freshness)
             with self.trade_lock:
                 tid = self._evaluate_one(eid, cfg, market, flags)
             if tid:

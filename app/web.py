@@ -132,7 +132,9 @@ def create_app(start_background: bool = True) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         init_db()
-        if start_background:
+        if start_background and settings.serverless:
+            pass   # no background threads on serverless hosts; the runtime is created on the first cron tick
+        elif start_background:
             from .engine import Engine
             from .jobs import Runtime
             eng = Engine.create(settings)
@@ -146,6 +148,8 @@ def create_app(start_background: bool = True) -> FastAPI:
         if rt and rt.scheduler:
             rt.scheduler.shutdown(wait=False)
 
+    if settings.serverless:
+        init_db()
     app = FastAPI(title="Anchorline Capital — AI Trading (PAPER)", lifespan=lifespan, docs_url=None, redoc_url=None,
                   openapi_url=None)
     secret = settings.session_secret or secrets.token_hex(32)
@@ -186,7 +190,8 @@ def create_app(start_background: bool = True) -> FastAPI:
         alive = bool(hb and utcnow() - hb < timedelta(minutes=3))
         return {"status": "ok" if alive or not settings.scheduler_enabled else "degraded", "paper_trading_only": True,
                 "trading_endpoint": S.APPROVED_TRADING_URL, "trading_enabled": bool(safety.get("ok")),
-                "scheduler_running": bool(rt and rt.scheduler and rt.scheduler.running),
+                "scheduler_running": (alive if settings.serverless else bool(rt and rt.scheduler and rt.scheduler.running)),
+                "scheduler_mode": "cron tick every minute" if settings.serverless else "in-process",
                 "scheduler_heartbeat": ls.get("scheduler_heartbeat"), "last_success": ls,
                 "uptime_seconds": int((utcnow() - RUNTIME["started_at"]).total_seconds()),
                 "server_time_utc": utcnow().isoformat()}
@@ -527,15 +532,30 @@ def create_app(start_background: bool = True) -> FastAPI:
         return RedirectResponse(f"/admin/trade/{trade_id[:32]}?thanks=1", 303)
 
     # ------------------------------------------------------------ optional external tick
-    @app.post("/api/cron/tick")
-    def cron_tick(request: Request):
-        tok = request.headers.get("x-cron-secret", "")
-        if not settings.cron_secret or not hmac.compare_digest(tok, settings.cron_secret):
-            raise HTTPException(403, "forbidden")
+    def _cron_authorised(request: Request) -> bool:
+        if not settings.cron_secret:
+            return False
+        bearer = request.headers.get("authorization", "")
+        tok = bearer[7:] if bearer.lower().startswith("bearer ") else request.headers.get("x-cron-secret", "")
+        return bool(tok) and hmac.compare_digest(tok, settings.cron_secret)
+
+    def _runtime():
         rt = RUNTIME.get("runtime")
-        if not rt:
-            raise HTTPException(503, "runtime not started")
-        from .jobs import run_job
-        return {"cycle": str(run_job("trading_cycle", rt.job_trading_cycle))[:500]}
+        if rt is None:
+            from .engine import Engine
+            from .jobs import Runtime
+            eng = Engine.create(settings)
+            rt = Runtime(eng, settings)
+            RUNTIME.update(engine=eng, runtime=rt)
+        return rt
+
+    @app.api_route("/api/cron/tick", methods=["GET", "POST"])
+    def cron_tick(request: Request):
+        """Runs every due job. Vercel Cron calls this with 'Authorization: Bearer <CRON_SECRET>'; any external
+        scheduler can use the same header or 'x-cron-secret'. Without the secret it is refused."""
+        if not _cron_authorised(request):
+            raise HTTPException(403, "forbidden")
+        rt = _runtime()
+        return {"ran": rt.run_due(settings.tick_budget_seconds), "mode": "serverless" if settings.serverless else "server"}
 
     return app

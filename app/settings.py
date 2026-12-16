@@ -80,6 +80,9 @@ class Settings:
     # Read-only, redacted assessment view without login (course requirement). Privileged operations stay protected.
     public_assessment: bool = field(default_factory=lambda: _env("PUBLIC_ASSESSMENT", "true").lower() == "true")
     cron_secret: str = field(default_factory=lambda: _env("CRON_SECRET"), repr=False)
+    # Serverless hosts (Vercel sets VERCEL=1) cannot keep a background scheduler alive; jobs run on /api/cron/tick.
+    serverless: bool = field(default_factory=lambda: _env("VERCEL") == "1" or _env("SERVERLESS").lower() == "true")
+    tick_budget_seconds: float = field(default_factory=lambda: float(_env("TICK_BUDGET_SECONDS", "40")))
 
     @property
     def llm_enabled(self) -> bool:
