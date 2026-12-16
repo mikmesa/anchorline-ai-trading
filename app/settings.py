@@ -85,7 +85,7 @@ class Settings:
     # Serverless hosts (Vercel sets VERCEL=1) cannot keep a background scheduler alive; jobs run on /api/cron/tick.
     serverless: bool = field(default_factory=lambda: _env("VERCEL") == "1" or _env("SERVERLESS").lower() == "true")
     # External pingers (cron-job.org) wait ~30 s; new jobs start only within this budget, later ones defer.
-    tick_budget_seconds: float = field(default_factory=lambda: float(_env("TICK_BUDGET_SECONDS", "20")))
+    tick_budget_seconds: float = field(default_factory=lambda: float(_env("TICK_BUDGET_SECONDS", "12")))
 
     @property
     def llm_enabled(self) -> bool:
